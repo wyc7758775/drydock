@@ -1077,7 +1077,7 @@ function ImagePicker({
   onClose: () => void;
 }) {
   const { t } = useSettings();
-  const { bus } = useDomain();
+  const { assets } = useDomain();
   const [items, setItems] = useState<{ name: string; path: string }[] | null>(null);
   const [q, setQ] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1105,8 +1105,7 @@ function ImagePicker({
 
   const upload = async (file: File) => {
     const base64 = await fileToBase64(file);
-    const { path } = await backend.saveAsset(file.name, base64);
-    bus.emit({ type: "assetCreated", path }); // 文件树即时刷新
+    const path = await assets.saveImage(file.name, base64);
     onPick(path);
   };
 
@@ -1197,7 +1196,7 @@ export default function CanvasPanel(props: Props) {
 
 function CanvasBoard({ src, active, onClose }: Props) {
   const { t, dark } = useSettings();
-  const { bus } = useDomain();
+  const { bus, assets } = useDomain();
   const rf = useReactFlow();
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -1245,13 +1244,13 @@ function CanvasBoard({ src, active, onClose }: Props) {
     lastJson.current = json;
     setSaveState("saving");
     try {
-      await backend.writeNote(src, json);
+      await assets.saveRaw(src, json);
       setSaveState("saved");
     } catch (e) {
       console.error(e);
       setSaveState("error");
     }
-  }, [src]);
+  }, [src, assets]);
 
   const scheduleSave = useCallback(() => {
     window.clearTimeout(saveTimer.current);

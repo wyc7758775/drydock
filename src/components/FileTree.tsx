@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { TreeNode } from "../backend";
+import type { TreeNode, NodeKind } from "../backend";
 import { backend } from "../backend";
 import { showContextMenu, type CtxMenuItem } from "./ContextMenu";
 import { useSettings } from "../i18n";
@@ -55,7 +55,7 @@ export interface TreeHandlers {
   onCommitRename: (item: TreeNode, name: string) => void;
   onRequestRename: (item: TreeNode) => void;
   onCancelRename: () => void;
-  onDelete: (path: string) => void;
+  onDelete: (path: string, kind: NodeKind) => void;
   onArmDelete: (path: string | null) => void;
   onViewAsset: (item: TreeNode) => void;
   onDownloadAsset: (item: TreeNode) => void;
@@ -140,7 +140,7 @@ function TreeRow({
   const animatedDelete = () => {
     if (exiting) return;
     setExiting(true);
-    window.setTimeout(() => h.onDelete(item.path), 240);
+    window.setTimeout(() => h.onDelete(item.path, item.kind), 240);
   };
 
   const isFolder = item.kind === "folder";

@@ -73,8 +73,6 @@ interface Props {
   currentPath: string | null;
   width: number;
   onOpenNote: (path: string, opts?: { newTab?: boolean; newPane?: boolean }) => void;
-  /** 文件夹级变化（新建文件夹等非笔记域操作）后刷新树 */
-  onTreeChanged: () => Promise<void>;
   /** 仓库切换（应用级服务与当前引用，左下角菜单用） */
   vaultService: VaultService;
   currentVault: VaultRef;
@@ -111,7 +109,7 @@ function UpdateButton() {
 export default function Sidebar(props: Props) {
   const { tree, currentPath, onOpenNote, width, onResize } = props;
   const { t } = useSettings();
-  const { notes: noteService, bus, outline } = useDomain();
+  const { notes: noteService, assets: assetService, files: fileService, bus, outline } = useDomain();
   const outlineVersion = useOutlineVersion(); // Home 大纲变化刷新节点搜索
   const [tab, setTab] = useState<"files" | "search">("files");
   const [query, setQuery] = useState("");
@@ -243,31 +241,22 @@ export default function Sidebar(props: Props) {
         const target = await noteService.rename(item.path, n);
         if (target && currentPath === item.path) onOpenNote(target);
       } else if (ext) {
-        // 附件（白板/手绘/图片…）：扩展名保全；手绘的预览 PNG 成对跟随；
-        // 发 assetMoved 让文件树刷新、持有它的标签路径跟随
+        // 附件（白板/手绘/图片…）：后缀由服务保全，预览 PNG 成对改名 + 引用改写 + assetMoved
         const base = n.replace(/\.[^.]+$/, ""); // 防御手敲后缀：剥掉，以原后缀为准
         if (!base) return;
-        const to = await backend.renamePath(item.path, `${base}.${ext}`);
-        if (ext.toLowerCase() === "excalidraw") {
-          try {
-            await backend.renamePath(item.path.replace(/\.excalidraw$/i, ".png"), `${base}.png`);
-          } catch {
-            /* 没有预览 PNG 就跳过 */
-          }
-        }
-        bus.emit({ type: "assetMoved", from: item.path, to });
+        await assetService.rename(item.path, base);
       } else {
-        await backend.renamePath(item.path, n); // 文件夹重命名不属于笔记聚合，走 backend
-        await props.onTreeChanged();
+        await fileService.rename(item.path, n); // 逐项发 noteMoved/assetMoved，标签自行迁移
       }
     },
-    onDelete: async (path) => {
+    onDelete: async (path, kind) => {
       armDelete(null);
-      if (/\.md$/i.test(path)) {
-        await noteService.trash(path); // 笔记走领域事件（栏清理由 Workspace 订阅完成）
+      if (kind === "note") {
+        await noteService.trash(path); // 发 noteTrashed，Workspace 订阅后关掉标签
+      } else if (kind === "folder") {
+        await fileService.trash(path); // 逐项发 noteTrashed/assetTrashed + folderTrashed
       } else {
-        await backend.deletePath(path); // 文件夹/附件不属于笔记聚合，没有领域事件
-        await props.onTreeChanged(); // 必须手动刷新，否则被删的行永远留在树里
+        await assetService.trash(path); // 发 assetTrashed
       }
     },
     onArmDelete: armDelete,
@@ -411,10 +400,7 @@ export default function Sidebar(props: Props) {
                 placeholder={t("newFolderPlaceholder")}
                 onCommit={async (v) => {
                   setNewFolderMode(false);
-                  if (v.trim()) {
-                    await backend.createFolder("", v.trim());
-                    await props.onTreeChanged();
-                  }
+                  if (v.trim()) await fileService.create("", v.trim()); // 发 folderCreated，树自行刷新
                 }}
                 onCancel={() => setNewFolderMode(false)}
               />

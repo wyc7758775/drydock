@@ -57,6 +57,14 @@ export class NoteService {
     return newPath;
   }
 
+  /**
+   * 保存笔记正文（编辑/自动保存/Home 大纲落盘）。
+   * 故意不发事件：正文变化不影响名录/文件树/标签；将来做反向链接索引时再补 noteSaved。
+   */
+  async saveContent(path: string, raw: string): Promise<void> {
+    await backend.writeNote(path, raw);
+  }
+
   /** 移入回收站，发 noteTrashed。Home.md 是固定入口，拒绝回收 */
   async trash(path: string): Promise<void> {
     if (path === HOME_PATH) return;
@@ -104,41 +112,45 @@ export class NoteService {
    */
   async moveAsset(path: string, toFolder: string): Promise<string | null> {
     const to = await backend.movePath(path, toFolder);
+    const pairs = [{ from: path, to }];
     // 画板预览 PNG 成对移动（引用极少但顺手同步）
     if (/\.excalidraw$/i.test(path)) {
       const pngFrom = path.replace(/\.excalidraw$/i, ".png");
       try {
         const movedPng = await backend.movePath(pngFrom, toFolder);
-        await this.rewriteReferences(pngFrom, movedPng);
+        pairs.push({ from: pngFrom, to: movedPng });
       } catch {
         /* 没有预览 PNG 就跳过 */
       }
     }
-    await this.rewriteReferences(path, to);
+    await this.rewriteReferences(pairs);
     this.bus.emit({ type: "assetMoved", from: path, to });
     return to;
   }
 
-  /** 把 vault 中所有笔记里对 oldPath 的引用（![[x]] 与 ![alt|w](x)）改写为 newPath */
-  private async rewriteReferences(oldPath: string, newPath: string): Promise<void> {
+  /** 批量把 vault 中所有笔记里 pairs 的引用（![[x]] 与 ![alt|w](x)）改写为新路径。
+   *  只扫一遍树、只回写真改过的笔记；附件改名、文件夹改名共用此入口。 */
+  async rewriteReferences(pairs: { from: string; to: string }[]): Promise<void> {
+    const valid = pairs.filter((p) => p.from && p.to && p.from !== p.to);
+    if (!valid.length) return;
     const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const patterns = [
-      new RegExp(`(!\\[\\[)${esc(oldPath)}(\\]\\])`, "g"),
-      new RegExp(`(\\]\\()${esc(oldPath)}(\\s+"[^"]*"\\)|\\))`, "g"),
-    ];
-    const notes: string[] = [];
+    const rules = valid.flatMap(({ from, to }) => [
+      { re: new RegExp(`(!\\[\\[)${esc(from)}(\\]\\])`, "g"), to },
+      { re: new RegExp(`(\\]\\()${esc(from)}(\\s+"[^"]*"\\)|\\))`, "g"), to },
+    ]);
+    const notePaths: string[] = [];
     const collect = (ns: TreeNode[]) => {
       for (const n of ns) {
-        if (n.kind === "note") notes.push(n.path);
+        if (n.kind === "note") notePaths.push(n.path);
         else if (n.kind === "folder" && n.children) collect(n.children);
       }
     };
     collect(await backend.tree());
-    for (const notePath of notes) {
+    for (const notePath of notePaths) {
       try {
         const { raw } = await backend.readNote(notePath);
         let next = raw;
-        for (const re of patterns) next = next.replace(re, `$1${newPath}$2`);
+        for (const { re, to } of rules) next = next.replace(re, `$1${to}$2`);
         if (next !== raw) await backend.writeNote(notePath, next);
       } catch {
         /* 读不了的跳过 */

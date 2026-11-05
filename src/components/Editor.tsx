@@ -69,7 +69,7 @@ export default function Editor({
   onForward,
 }: Props) {
   const { t } = useSettings();
-  const { directory, notes: noteService, positions, sessions, bus, outline } = useDomain();
+  const { directory, notes: noteService, assets: assetService, positions, sessions, bus, outline } = useDomain();
   useDirectoryVersion(); // 名录变化触发重渲染（双链存在性等）
 
   // 编辑会话：锁定模式 + 待落盘快照 + 阅读位置（领域登记簿按路径全局持有，
@@ -367,7 +367,7 @@ export default function Editor({
       const now = new Date().toISOString();
       if (!fm.created) fm.created = now;
       fm.updated = now;
-      await backend.writeNote(pathRef.current, buildRaw(fm, md));
+      await noteService.saveContent(pathRef.current, buildRaw(fm, md));
     },
     [noteService]
   );
@@ -621,11 +621,11 @@ export default function Editor({
 
   const insertExcalidraw = useCallback(async () => {
     if (!editor || locked) return;
-    const saved = await backend.saveScene(null, EMPTY_SCENE_JSON, null);
+    const saved = await assetService.saveScene(null, EMPTY_SCENE_JSON, null);
     editor.chain().focus().setImage({ src: saved.scenePath }).run();
     // 新标签打开画板（保留当前笔记标签），关闭标签即回到笔记
     emitEditScene(saved.scenePath);
-  }, [editor, locked]);
+  }, [editor, locked, assetService]);
 
   // 斜杠菜单的两类特殊插入
   useEffect(() => {
@@ -639,10 +639,10 @@ export default function Editor({
     async (file: File) => {
       if (!editor || locked) return;
       const base64 = await fileToBase64(file);
-      const { path } = await backend.saveAsset(file.name, base64);
+      const path = await assetService.saveImage(file.name, base64);
       editor.chain().focus().setImage({ src: path }).run();
     },
-    [editor, locked]
+    [editor, locked, assetService]
   );
 
   if (!editor) return null;

@@ -9,7 +9,6 @@ import type { NodeViewProps } from "@tiptap/react";
 import { NodeViewContent, NodeViewWrapper } from "@tiptap/react";
 import { useDomain } from "../../domain/provider";
 import { useSettings } from "../../i18n";
-import { backend } from "../../backend";
 import { subtreeMarkdown } from "../../outline/parse";
 import { showContextMenu } from "../ContextMenu";
 import { emitOpenNote } from "../WikiLink";
@@ -181,7 +180,7 @@ export function OutlineItemView({ node, getPos, editor }: NodeViewProps) {
             const title = (sub.text.split("\n")[0] ?? "").trim().slice(0, 40) || t("untitledNote");
             const path = await notes.create(title);
             if (!path) return;
-            await backend.writeNote(path, subtreeMarkdown(sub));
+            await notes.saveContent(path, subtreeMarkdown(sub));
             emitOpenNote(path, { newTab: true });
           })();
         },

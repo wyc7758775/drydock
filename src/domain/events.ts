@@ -27,6 +27,24 @@ export interface AssetCreated {
   type: "assetCreated";
   path: string; // 新建的附件（如手绘场景文件）
 }
+export interface AssetTrashed {
+  type: "assetTrashed";
+  path: string; // 附件已移入回收站（.trash/）
+}
+/** 文件夹新建 / 改名 / 回收：让目录树刷新（空文件夹也有事实可订阅） */
+export interface FolderCreated {
+  type: "folderCreated";
+  path: string;
+}
+export interface FolderRenamed {
+  type: "folderRenamed";
+  from: string;
+  to: string; // 其内每个笔记/附件的 noteMoved / assetMoved 另发，订阅方按事件迁移即可
+}
+export interface FolderTrashed {
+  type: "folderTrashed";
+  path: string;
+}
 export interface NoteTrashed {
   type: "noteTrashed";
   path: string;
@@ -72,6 +90,10 @@ export type DomainEvent =
   | NoteMoved
   | AssetMoved
   | AssetCreated
+  | AssetTrashed
+  | FolderCreated
+  | FolderRenamed
+  | FolderTrashed
   | NoteTrashed
   | NotePublished
   | SaveRequested

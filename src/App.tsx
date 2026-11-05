@@ -296,6 +296,16 @@ function VaultApp({
     setTree(await backend.tree());
   }, []);
 
+  // 一批事件（如改名一个含 50 篇笔记的文件夹）只刷一次树，避免逐条事件各拉一次目录
+  const treeTimer = useRef<number | null>(null);
+  const scheduleRefreshTree = useCallback(() => {
+    if (treeTimer.current !== null) return;
+    treeTimer.current = window.setTimeout(() => {
+      treeTimer.current = null;
+      void refreshTree();
+    }, 16);
+  }, [refreshTree]);
+
   /** 外部文件变化（资源管理器增删/重命名）：刷新文件树，并关闭已不存在文件的标签 */
   const syncExternalChanges = useCallback(async () => {
     const next = await backend.tree();
@@ -380,9 +390,20 @@ function VaultApp({
   }, [workspace, lastNoteKey, wv]);
   useEffect(() => {
     const off = bus.on(
-      ["noteCreated", "noteRenamed", "noteMoved", "assetMoved", "assetCreated", "noteTrashed"],
+      [
+        "noteCreated",
+        "noteRenamed",
+        "noteMoved",
+        "assetMoved",
+        "assetCreated",
+        "assetTrashed",
+        "noteTrashed",
+        "folderCreated",
+        "folderRenamed",
+        "folderTrashed",
+      ],
       (e) => {
-        void refreshTree();
+        scheduleRefreshTree();
         if (e.type === "noteRenamed" || e.type === "noteMoved") {
           workspace.relocate(e.from, e.to); // 所有栏的标签路径跟随
           const h = historyRef.current;
@@ -392,13 +413,13 @@ function VaultApp({
           });
         } else if (e.type === "assetMoved") {
           workspace.relocate(e.from, e.to); // 白板/手绘重命名或移动：标签路径跟随（面板按新 src 重载）
-        } else if (e.type === "noteTrashed") {
+        } else if (e.type === "noteTrashed" || e.type === "assetTrashed") {
           workspace.clearPath(e.path); // 持有它的标签关闭（相邻顶上）
         }
       }
     );
     return off;
-  }, [bus, refreshTree, workspace, commitHistory]);
+  }, [bus, scheduleRefreshTree, workspace, commitHistory]);
 
   useEffect(() => {
     void refreshTree();
@@ -630,7 +651,6 @@ function VaultApp({
             currentPath={workspace.activePath}
             width={sideWidth}
             onOpenNote={(path, opts) => openNote(path, opts)}
-            onTreeChanged={refreshTree}
             vaultService={vaultService}
             currentVault={vault}
             onSwitchVault={onOpenVault}

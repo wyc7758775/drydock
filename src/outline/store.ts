@@ -33,6 +33,9 @@ export interface OutlineSearchRow {
 export type OutlineSaveState = "idle" | "saving" | "saved" | "error";
 
 export class OutlineStore {
+  /** 落盘函数由组合根注入（application 层的 notes.saveContent），不在大纲里直接碰磁盘 */
+  constructor(private write: (raw: string) => Promise<void>) {}
+
   private version = 0;
   private listeners = new Set<() => void>();
   private nodes: OutlineNode[] = [];
@@ -62,7 +65,7 @@ export class OutlineStore {
       } catch {
         this.text = "";
         try {
-          await backend.writeNote(HOME_PATH, FIRST_ITEM);
+          await this.write(FIRST_ITEM);
         } catch {
           /* 建不了就纯内存，之后保存会再试 */
         }
@@ -123,7 +126,7 @@ export class OutlineStore {
     this.saveState = "saving";
     this.bump();
     try {
-      await backend.writeNote(HOME_PATH, this.text);
+      await this.write(this.text);
       this.dirty = false;
       this.saveState = "saved";
     } catch {
@@ -189,7 +192,7 @@ export class OutlineStore {
     this.text = next;
     this.dirty = false;
     try {
-      await backend.writeNote(HOME_PATH, this.text);
+      await this.write(this.text);
       this.saveState = "saved";
     } catch {
       this.saveState = "error";

@@ -26,7 +26,7 @@ type SaveState = "saved" | "saving" | "error";
 
 export default function ExcalidrawPanel({ src, active, onSaved, onClose }: Props) {
   const { t, dark } = useSettings();
-  const { bus } = useDomain();
+  const { assets } = useDomain();
   const apiRef = useRef<any>(null);
   const [initialData, setInitialData] = useState<any>(null);
   const [, setSaveState] = useState<SaveState>("saved");
@@ -80,7 +80,7 @@ export default function ExcalidrawPanel({ src, active, onSaved, onClose }: Props
     lastSceneJson.current = json;
     setSaveState("saving");
     try {
-      await backend.saveScene(src, buildSceneJson(), null);
+      await assets.saveScene(src, buildSceneJson(), null);
       setSaveState("saved");
     } catch (e) {
       console.error(e);
@@ -99,8 +99,7 @@ export default function ExcalidrawPanel({ src, active, onSaved, onClose }: Props
         mimeType: "image/png",
       });
       const pngBase64 = await blobToBase64(blob);
-      await backend.saveScene(src, buildSceneJson(), pngBase64);
-      bus.emit({ type: "sceneSaved", path: src }); // 笔记内的画板卡片刷新预览
+      await assets.saveScene(src, buildSceneJson(), pngBase64); // 发 sceneSaved，笔记内卡片刷新预览
       onSaved();
     } catch (e) {
       console.error(e);

@@ -4,14 +4,20 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import { EventBus } from "./events";
 import { NoteDirectory } from "./directory";
 import { NoteService } from "../application/note-service";
+import { AssetService } from "../application/asset-service";
+import { FolderService } from "../application/folder-service";
 import { ReadingPositions, SessionBook } from "./session";
 import { Workspace } from "./workspace";
-import { OutlineStore } from "../outline/store";
+import { OutlineStore, HOME_PATH } from "../outline/store";
 
 export interface Domain {
   bus: EventBus;
   directory: NoteDirectory;
   notes: NoteService;
+  /** 附件（图片/画板/白板）的唯一写路径 */
+  assets: AssetService;
+  /** 文件夹（建/改名/回收）的唯一写路径：整体改名时替用户迁移其内标签与引用 */
+  files: FolderService;
   positions: ReadingPositions;
   sessions: SessionBook;
   workspace: Workspace;
@@ -31,11 +37,17 @@ export function createDomain(): Domain {
   const bus = new EventBus();
   const positions = new ReadingPositions(bus);
   const directory = new NoteDirectory(bus);
-  const outline = new OutlineStore();
+  const notes = new NoteService(bus);
+  const assets = new AssetService(bus, notes);
+  const files = new FolderService(bus, notes);
+  // 大纲只负责内存权威与解析，落盘交给笔记服务（唯一写路径）
+  const outline = new OutlineStore((raw) => notes.saveContent(HOME_PATH, raw));
   singleton = {
     bus,
     directory,
-    notes: new NoteService(bus),
+    notes,
+    assets,
+    files,
     positions,
     sessions: new SessionBook(bus, positions),
     workspace: new Workspace(bus),
