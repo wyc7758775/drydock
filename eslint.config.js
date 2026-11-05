@@ -3,6 +3,22 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 
+// 写盘动作：UI 只能发命令给 application 层（notes.* / assets.* / files.*），不得自己调后端。
+// 例外：saveTextFile / saveBinaryFile 是「导出到用户选的路径」（系统保存对话框），不写 vault、
+// 不产生业务事实，归平台壳（M1 的 platform.*），不在本闸门管辖内。
+const BACKEND_WRITES = [
+  "writeNote",
+  "createNote",
+  "createFolder",
+  "renamePath",
+  "movePath",
+  "deletePath",
+  "saveScene",
+  "saveAsset",
+  "importFile",
+  "createCanvas",
+];
+
 export default tseslint.config(
   { ignores: ["dist/", "src-tauri/target/", "src-tauri/gen/", "devvault/"] },
   js.configs.recommended,
@@ -25,6 +41,25 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": [
         "error",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
+      ],
+    },
+  },
+  // 架构闸门（AGENTS.md 第 3/9 条 · docs/plugin-architecture.md D4）：
+  // UI 不得直写磁盘，也不得自己发业务事件——写盘与广播只允许出现在 application 层。
+  // 故意塞一行违规代码时 npm run lint 必须报错，否则这条闸门等于没装。
+  {
+    files: ["src/components/**/*.{ts,tsx}", "src/outline/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...BACKEND_WRITES.map((m) => ({
+          selector: `MemberExpression[object.name='backend'][property.name='${m}']`,
+          message: `写盘只能走 application 层（notes.* / assets.* / files.*），见 AGENTS.md 第 9 条`,
+        })),
+        {
+          selector: "CallExpression[callee.property.name='emit']",
+          message: "UI 不发业务事件，由 application 层发，见 AGENTS.md 第 3 条",
+        },
       ],
     },
   },
