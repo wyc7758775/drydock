@@ -1,5 +1,10 @@
 # Plan
 
+> **2026-12-03 主线调整**：产品定向改为"个人记录库 + 进度看板"（Drydock 不做 agent）。
+> 下面的 P0 / M1–M3 降级为 **backlog**（不是否决，是不急），不再阻塞主线；M0 及之前的结果不受影响。
+> 新主线的需求清单与验收在产品日记 `产品TODO.md` 第一节（产品向内容不进仓库，见 `AGENTS.md` 文档地图）；
+> B0 开工时在这里重写本轮的目标 / 约束 / 方案 / Tasks。
+
 ## 目标
 
 （一句话：这次要解决什么）
@@ -35,6 +40,8 @@
 - [x] C1 新增 vault 绝对路径拼接 helper + 中英词条 copyRelativePath/copyAbsolutePath · evidence: src/lib/files.ts joinVaultPath（去根尾分隔符、rel 统一正斜杠）；node 实测 D:\notes + a/b.md → D:\notes\a\b.md，/Users/me/notes 同；check:i18n ✓394
 - [x] C2 目录树全部行类型右键菜单接入复制相对/绝对路径，vaultRoot 贯穿递归树 · evidence: FileTree 7 处菜单全部接 pathMenuItems，grep 计数 7；vaultRoot 由 Sidebar.currentVault.path 贯穿；typecheck exit 0
 - [x] C3 回归验证：i18n/typecheck/lint/build + helper 实测 + 浏览器右键菜单烟测 · evidence: check:i18n ✓394；typecheck 0；lint 0 errors/79 warnings；vite build ✓；CDP 烟测 rel/abs 路径正确，输出 UI_SMOKE_OK
+> 2026-12-03：以下 P0 / M1–M3 已降级为 backlog，见顶部说明。
+
 - [ ] P0 插件化：拍板三个边界决策（D1 三权分立 / M3 首个插件选型 / M2 是否折中）
 - [x] M0 插件化：写权收口，UI 直写 backend 全部改走 notes.saveContent / assets.* / files.*，补齐领域事件 + lint 闸门 · evidence: 直写点 14 → 0（grep backend.(writeNote|renamePath|deletePath|createFolder|saveScene|saveAsset) src/components src/outline → 0 行）；新增 asset-service.ts / folder-service.ts + 4 事件（folderCreated/Renamed/Trashed、assetTrashed）；OutlineStore 改为注入 writer；App 订阅 10 种事件 + refreshTree 16ms 合并；lint 闸门注入测试 2 errors → 撤掉 0 errors/79 warnings；无头 Chrome 端到端：文件夹改名后编辑不断、自动保存写入新路径（旧目录没复活）、![[旧路径]] 引用自动改写；typecheck 0 / build ✓ / i18n ✓394 / theme ✓；详见产品日记 PRD-写权收口.md
 - [ ] M1 插件化：建 src/kernel 骨架（plugin-host + api + 空注册表）+ eslint import/no-restricted-paths 闸门
