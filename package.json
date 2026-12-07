@@ -12,6 +12,7 @@
     "icons": "tauri icon assets/brand/drydock-icon.svg",
     "check:i18n": "node scripts/check-i18n.mjs",
     "check:theme": "node scripts/check-theme.mjs",
+    "check:kernel": "node scripts/check-kernel.mjs",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit"
   },
@@ -51,6 +52,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.0",
+    "esbuild": "^0.25.0",
     "eslint": "^10.12.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "tailwindcss": "^4.0.0",

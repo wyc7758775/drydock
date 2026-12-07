@@ -7,7 +7,7 @@
 import { useEffect, useReducer } from "react";
 import type { NodeViewProps } from "@tiptap/react";
 import { NodeViewContent, NodeViewWrapper } from "@tiptap/react";
-import { useDomain } from "../../domain/provider";
+import { useDomain } from "../../kernel";
 import { useSettings } from "../../i18n";
 import { subtreeMarkdown } from "../../outline/parse";
 import { showContextMenu } from "../ContextMenu";

@@ -37,12 +37,22 @@
 ## 分层现状
 
 ```
-src/domain/        领域层：聚合（note.ts / directory.ts / session.ts / vault.ts / workspace.ts）
+src/domain/        领域层：聚合（note.ts / directory.ts / session.ts / vault.ts / workspace.ts / preferences.ts）
                    + 事件契约（events.ts，类型化 EventBus）
-                   规则：无 IO、无 React（provider.tsx 除外）、不 import UI 与服务层
-src/application/   应用层：note-service / vault-service / voice-service
+                   规则：无 IO——不 import backend / application / kernel / UI（lint 闸门）；
+                   需要外部数据时由调用方注入（如 NoteDirectory.init(loadTree)）
+src/application/   应用层：note-service / asset-service / folder-service / vault-service
+                   / preferences-service / voice-service
                    编排 IO（磁盘/Tauri IPC），调领域层改状态、发事件
-src/components/ 等 UI 层 = 投影消费方：订阅事件、渲染，不持有事实
+src/kernel/        内核：组合根 composition.ts（全应用唯一装配点）
+                   + 插件宿主 plugin-host（注册 / 启用停用 / 崩溃隔离 / 逆序释放）
+                   + 桥接层契约 api.ts（插件唯一允许 import 的模块，带 hostApi 版本号）
+                   + 入口注册表（设置分区 / 侧栏页签 / 常驻按钮）
+                   规则：不 import src/plugins、不 import UI（components / i18n / App）——内核不认识任何插件
+src/plugins/       插件层：只 import 桥接层 api.ts；零 IO，读写一律经 ctx.vault / notes / assets / files
+                   插件配置落 preferences.plugins.<id>，不写别人的 key
+src/components/ 等 UI 层 = 投影消费方：订阅事件、渲染，不持有事实；
+                   插件入口从注册表渲染，不再加硬编码 if
 ```
 
 ## 核心规则
@@ -63,6 +73,9 @@ src/components/ 等 UI 层 = 投影消费方：订阅事件、渲染，不持有
 8. **聚合 = 一致性边界**。改动必须同生共死的放同一聚合（domain/ 里的一个模块）；
    只需最终一致的（如标签索引）拆出去做投影。
 9. **UI 不回写权威**。UI 只能发命令给 application 层，由它调领域层。
+10. **插件只认桥接层**（`src/kernel/api.ts`，带 `hostApi` 版本号）。插件不 import 领域 / 应用 / 后端 / 界面，
+    读写一律经 `ctx`；内核不认识任何具体插件——插件清单由应用入口交给 `createDomain({ plugins })`。
+    契约和事件一样是签过字的：可以加方法、加字段，禁止改名、删除、改语义。
 
 ## AI 会话纪律（防止边界被"就这一次"啃掉）
 
@@ -75,8 +88,20 @@ src/components/ 等 UI 层 = 投影消费方：订阅事件、渲染，不持有
 - 修 bug 时不许顺手抄近路。工期压力下的捷径，用书面声明换取：
   在代码处留 `// TODO(boundary): 违反 AGENTS.md 第 N 条，待恢复` 并告知用户。
 
-## 待办：机器闸门
+## 机器闸门（在 `eslint.config.js` 里，CI 的 review 作业跑）
 
-以上边界目前靠会话纪律人肉执行。应在 `eslint.config.js` 配
-`import/no-restricted-paths`（禁止 components/ 直接 import application/ 内部、
-禁止 domain/ import 任何 UI/IO），进 CI。配置前，边界违规属于必须报告项。
+分层不靠人肉：`npm run lint` 用 ESLint 内置 `no-restricted-imports` 拦四类越界 import
+（零新依赖，作用等价于 `import/no-restricted-paths`）。
+
+| 方向 | 拦什么 |
+| --- | --- |
+| 内核 → | 不 import `plugins/`，也不 import 界面（`components/`、`i18n`、`updater/`、`App`、`main`） |
+| 插件 → | 只允许 `kernel/api`、`react`、第三方包、自己目录内的 `./` 文件（零 IO，读写一律经 ctx） |
+| 领域 → | 不值导入 `backend/`、`application/`、`kernel/`、界面（`import type` 可以） |
+| 界面 → | 不 import `plugins/`；不值导入 `application/`（`voice-service` 是存量例外，见 `eslint.config.js`） |
+
+配套门禁：`npm run check:kernel`（插件宿主生命周期冒烟测试，抓过两个真 bug）、
+`npm run check:i18n`（含各插件词典 `src/plugins/<id>/i18n.ts`）。
+
+闸门还没覆盖的存量：`App.tsx` 仍在装配应用级服务并直接读 `backend`；`domain/vault.ts` 用了 React 钩子。
+新增闸门时照例做注入测试：塞一行违规代码，lint 必须报错，撤掉必须回到 0 error。

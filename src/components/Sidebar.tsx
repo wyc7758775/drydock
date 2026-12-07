@@ -5,7 +5,14 @@ import type { VaultRef } from "../domain/vault";
 import type { VaultService } from "../application/vault-service";
 import { downloadDataUrl } from "../lib/download";
 import { showContextMenu } from "./ContextMenu";
-import { useDomain, useOutlineVersion } from "../domain/provider";
+import {
+  PluginBoundary,
+  PluginIcon,
+  safeText,
+  useDomain,
+  useOutlineVersion,
+  useRegistryVersion,
+} from "../kernel";
 import { HOME_PATH, type OutlineSearchRow } from "../outline/store";
 import { RESET_HOME_EVENT, requestOpenHome, requestZoomHome } from "../outline/home-bus";
 import { NODE_MIME } from "./home/outlineKit";
@@ -109,9 +116,18 @@ function UpdateButton() {
 export default function Sidebar(props: Props) {
   const { tree, currentPath, onOpenNote, width, onResize } = props;
   const { t } = useSettings();
-  const { notes: noteService, assets: assetService, files: fileService, bus, outline } = useDomain();
+  const { notes: noteService, assets: assetService, files: fileService, bus, outline, plugins } = useDomain();
   const outlineVersion = useOutlineVersion(); // Home 大纲变化刷新节点搜索
-  const [tab, setTab] = useState<"files" | "search">("files");
+  // 插件入口（侧栏页签 / 底栏常驻按钮）从内核注册表渲染：插件启停即登记或释放，这里跟着重渲染
+  useRegistryVersion(plugins.ui.sidebarTabs);
+  useRegistryVersion(plugins.ui.buttons);
+  const pluginTabs = plugins.ui.sidebarTabs.all();
+  const bottomButtons = plugins.ui.buttonsIn("sidebar-bottom");
+  const [tab, setTab] = useState<string>("files");
+  // 选中的插件页签随插件停用而消失时，回到文件页
+  const view =
+    tab === "files" || tab === "search" || pluginTabs.some((s) => s.id === tab) ? tab : "files";
+  const pluginTab = pluginTabs.find((s) => s.id === view);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [homeRows, setHomeRows] = useState<OutlineSearchRow[] | null>(null);
@@ -323,19 +339,29 @@ export default function Sidebar(props: Props) {
           {I.home}
         </button>
         <button
-          className={`side-tab ${tab === "files" ? "active" : ""}`}
+          className={`side-tab ${view === "files" ? "active" : ""}`}
           data-tip={t("tabFiles")}
           onClick={() => setTab("files")}
         >
           {I.folder}
         </button>
         <button
-          className={`side-tab ${tab === "search" ? "active" : ""}`}
+          className={`side-tab ${view === "search" ? "active" : ""}`}
           data-tip={t("tabSearch")}
           onClick={() => setTab("search")}
         >
           <Icon name="search" size="md" />
         </button>
+        {pluginTabs.map((s) => (
+          <button
+            key={s.id}
+            className={`side-tab ${view === s.id ? "active" : ""}`}
+            data-tip={safeText(s.title)}
+            onClick={() => setTab(s.id)}
+          >
+            <PluginIcon>{s.icon}</PluginIcon>
+          </button>
+        ))}
         <span className="flex-1" />
         <button
           className="side-tab"
@@ -346,7 +372,7 @@ export default function Sidebar(props: Props) {
         </button>
       </div>
 
-      {tab === "files" ? (
+      {view === "files" ? (
         <>
           <div
             className="side-scroll"
@@ -433,6 +459,12 @@ export default function Sidebar(props: Props) {
             />
           </div>
         </>
+      ) : pluginTab ? (
+        <div className="side-scroll">
+          <PluginBoundary fallback={null}>
+            <pluginTab.component />
+          </PluginBoundary>
+        </div>
       ) : (
         <div className="side-scroll">
           <input
@@ -514,6 +546,11 @@ export default function Sidebar(props: Props) {
           {I.gear}
         </button>
         <UpdateButton />
+        {bottomButtons.map((b) => (
+          <PluginBoundary key={b.id} fallback={null}>
+            <b.component />
+          </PluginBoundary>
+        ))}
       </div>
 
       {/* 右缘拖宽手柄 */}

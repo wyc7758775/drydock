@@ -4,7 +4,7 @@
 // 拖到文件树的文件夹行会定向导入（FileTree 自己处理并 stopPropagation）。
 import { useEffect, useRef, useState } from "react";
 import { useSettings } from "../i18n";
-import { useDomain } from "../domain/provider";
+import { useDomain } from "../kernel";
 import { importDroppedFiles, type ImportResult } from "../lib/dropImport";
 
 type Phase = "idle" | "over" | "busy" | "done" | "fail";

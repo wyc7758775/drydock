@@ -65,7 +65,12 @@ export interface PreferencesConfig {
   /** 当前选用的主题方案 id（内置预设或自定义）；null = 内置主题 */
   themeId: string | null;
   customThemes: CustomTheme[];
+  /** 插件配置：plugins.<插件 id>.<键>。领域不认识任何插件，只负责整体保存与校验 */
+  plugins: PluginSettings;
 }
+
+/** 插件配置表。<id>.enabled 是宿主保留键（用户开关），其余键归插件自己 */
+export type PluginSettings = Record<string, Record<string, unknown>>;
 
 export const DEFAULT_ACCENT: AccentColors = { light: "#b45309", dark: "#d97706" };
 
@@ -83,6 +88,7 @@ export const DEFAULTS: PreferencesConfig = {
   caretAnimate: true,
   themeId: null,
   customThemes: [],
+  plugins: {},
 };
 
 export const UI_FONT_MIN = 13;
@@ -102,6 +108,44 @@ function normColor(v: unknown, fallback: string): string {
 const TOKEN_KEY_RE = /^--[a-zA-Z0-9_-]{1,48}$/;
 const TOKEN_MAX = 100; // 单个主题最多覆盖的 token 数
 const TOKEN_VALUE_MAX = 800; // 单个 token 值长度上限（防恶意导入撑爆存储）
+
+const PLUGIN_MAX = 64; // 最多记录多少个插件的配置
+const PLUGIN_KEY_MAX = 64; // 单个插件最多多少个键
+const PLUGIN_VALUE_MAX = 16384; // 单个值序列化后的长度上限
+const PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const PLUGIN_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** 只放行能原样往返 JSON 的值（不含 undefined、函数、循环引用、类实例） */
+function isJsonValue(v: unknown, depth = 0): boolean {
+  if (v === null || typeof v === "string" || typeof v === "boolean") return true;
+  if (typeof v === "number") return Number.isFinite(v);
+  if (depth >= 8) return false;
+  if (Array.isArray(v)) return v.every((x) => isJsonValue(x, depth + 1));
+  if (typeof v === "object") {
+    const proto = Object.getPrototypeOf(v);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return Object.values(v as object).every((x) => isJsonValue(x, depth + 1));
+  }
+  return false;
+}
+
+function normPluginSettings(v: unknown): PluginSettings {
+  const out: PluginSettings = {};
+  if (!v || typeof v !== "object") return out;
+  for (const [id, bag] of Object.entries(v as Record<string, unknown>)) {
+    if (Object.keys(out).length >= PLUGIN_MAX) break;
+    if (!PLUGIN_ID_RE.test(id) || !bag || typeof bag !== "object" || Array.isArray(bag)) continue;
+    const clean: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(bag as Record<string, unknown>)) {
+      if (Object.keys(clean).length >= PLUGIN_KEY_MAX) break;
+      if (PLUGIN_KEY_RE.test(k) && isJsonValue(val) && JSON.stringify(val)!.length <= PLUGIN_VALUE_MAX) {
+        clean[k] = val;
+      }
+    }
+    out[id] = clean;
+  }
+  return out;
+}
 const ID_MAX = 48;
 
 /** 主题 id 清理：只留安全字符；空则返回 null（调用方生成新 id） */
@@ -183,6 +227,7 @@ export function normalize(input: Partial<PreferencesConfig>): PreferencesConfig 
     caretAnimate: input.caretAnimate !== false,
     themeId,
     customThemes,
+    plugins: normPluginSettings(input.plugins),
   };
 }
 
@@ -281,6 +326,8 @@ export class Preferences {
       ...this.config,
       accent: { ...this.config.accent },
       customThemes: this.config.customThemes.map((t) => ({ ...t, tokens: { ...t.tokens } })),
+      // 插件配置进领域时已校验为可往返 JSON 的值，序列化克隆即可
+      plugins: JSON.parse(JSON.stringify(this.config.plugins)) as PluginSettings,
     };
   }
 

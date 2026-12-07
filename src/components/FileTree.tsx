@@ -3,7 +3,7 @@ import type { TreeNode, NodeKind } from "../backend";
 import { backend } from "../backend";
 import { showContextMenu, type CtxMenuItem } from "./ContextMenu";
 import { useSettings } from "../i18n";
-import { useDomain } from "../domain/provider";
+import { useDomain } from "../kernel";
 import { emitEditScene } from "./ExcalidrawBlock";
 import { importDroppedFiles } from "../lib/dropImport";
 import { IS_MAC } from "../lib/platform";

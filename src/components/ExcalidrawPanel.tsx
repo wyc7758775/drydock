@@ -6,7 +6,7 @@ import { Excalidraw, exportToBlob } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import { backend } from "../backend";
 import { useSettings } from "../i18n";
-import { useDomain } from "../domain/provider";
+import { useDomain } from "../kernel";
 import { emitOpenNote } from "./WikiLink";
 
 /** 卡片链接协议：drydock://<vault 相对路径> */

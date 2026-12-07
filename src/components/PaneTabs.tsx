@@ -5,7 +5,7 @@
 // 关栏没有按钮（拖拽拆分自由布局，关掉全部标签即得空栏）。
 // 只调领域服务（Workspace / NoteService），布局渲染由 PaneView 负责。
 import { useRef, useState } from "react";
-import { useDomain, useWorkspaceVersion } from "../domain/provider";
+import { PluginBoundary, useDomain, useRegistryVersion, useWorkspaceVersion } from "../kernel";
 import { useSettings } from "../i18n";
 import { HOME_PATH } from "../outline/store";
 import { RESET_HOME_EVENT } from "../outline/home-bus";
@@ -46,8 +46,11 @@ function tabIcon(path: string) {
 
 export default function PaneTabs({ pane, active, titleEdge, onNewNote }: Props) {
   const { t } = useSettings();
-  const { workspace } = useDomain();
+  const { workspace, plugins } = useDomain();
   useWorkspaceVersion(); // 标签增删/切换/激活跟随工作台版本
+  // 标题栏右端的插件常驻按钮（内核注册表渲染，插件启停时跟着增删）
+  useRegistryVersion(plugins.ui.buttons);
+  const rightButtons = plugins.ui.buttonsIn("title-right");
 
   // 本栏内正被拖拽的标签 id（淡化显示）；dropIndex = 落点指示线的插入位置
   const [dragTabId, setDragTabId] = useState<number | null>(null);
@@ -248,6 +251,15 @@ export default function PaneTabs({ pane, active, titleEdge, onNewNote }: Props) 
           </svg>
         </button>
       </div>
+      {titleEdge && rightButtons.length > 0 && (
+        <div className="chrome-slot">
+          {rightButtons.map((b) => (
+            <PluginBoundary key={b.id} fallback={null}>
+              <b.component />
+            </PluginBoundary>
+          ))}
+        </div>
+      )}
       {titleEdge && SHOW_WINDOW_CONTROLS && <WindowControls />}
     </div>
   );

@@ -6,7 +6,7 @@ import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import PdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?worker";
 import { useSettings } from "../i18n";
-import { useDomain } from "../domain/provider";
+import { useDomain } from "../kernel";
 import { backend } from "../backend";
 import type { NoteService } from "../application/note-service";
 import { pdfToMarkdown } from "../lib/pdfToMarkdown";

@@ -8,7 +8,7 @@ import StarterKit from "@tiptap/starter-kit";
 import TaskList from "@tiptap/extension-task-list";
 import { Placeholder } from "@tiptap/extensions";
 import { Markdown } from "tiptap-markdown";
-import { useDomain } from "../../domain/provider";
+import { useDomain } from "../../kernel";
 import { useSettings, currentLang, translate } from "../../i18n";
 import { backend } from "../../backend";
 import { useCustomCaret } from "../editorCaret";

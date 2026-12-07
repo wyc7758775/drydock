@@ -9,7 +9,7 @@ import { useSettings } from "../i18n";
 import { parseNote } from "../lib/frontmatter";
 import { previewLine } from "../domain/note";
 import { safeDecode } from "../lib/markdown";
-import { useDomain, useDirectoryVersion } from "../domain/provider";
+import { useDomain, useDirectoryVersion } from "../kernel";
 
 /** forEditor 把 [[x]] 伪装成 markdown 链接时用的 href 前缀 */
 export const WIKILINK_PREFIX = "drydock-wikilink:";

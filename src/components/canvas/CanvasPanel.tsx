@@ -47,7 +47,7 @@ import type {
 import "@xyflow/react/dist/style.css";
 import { backend } from "../../backend";
 import { useSettings } from "../../i18n";
-import { useDomain, useDirectoryVersion } from "../../domain/provider";
+import { useDomain, useDirectoryVersion } from "../../kernel";
 import { parseNote } from "../../lib/frontmatter";
 import { renderCardMarkdown, hydrateCardImages } from "../../lib/mdRender";
 import { emitOpenNote } from "../WikiLink";

@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
-import { useDomain, useOutlineVersion } from "../domain/provider";
+import { useDomain, useOutlineVersion } from "../kernel";
 import { currentLang, translate } from "../i18n";
 import { HOME_EMBED_PREFIX } from "../lib/markdown";
 import { requestOpenHome, requestZoomHome } from "../outline/home-bus";

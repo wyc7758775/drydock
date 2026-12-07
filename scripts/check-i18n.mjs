@@ -3,6 +3,8 @@
 //   1. zh / en 两侧 key 集合完全一致（漏译/多译都算错）
 //   2. 代码里 t("key") / translate("key") 引用的 key 必须已定义
 //   3. 同一 key 的 {占位符} 集合 zh / en 必须一致（缺占位符运行时会露出原样文本）
+//   4. 插件词典同样过 1–3：src/plugins/<id>/i18n.ts 可选；插件代码里的 key 先查本插件词典，
+//      查不到再落到应用词典（与 ctx.i18n.t 的查找顺序一致）
 //   另输出「定义了但没人用」的 key 作警告（动态 key 场景易误报，不挡门禁）
 import fs from "node:fs";
 import path from "node:path";
@@ -11,12 +13,13 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const I18N_FILE = path.join(ROOT, "src", "i18n.tsx");
 const SRC_DIR = path.join(ROOT, "src");
+const PLUGINS_DIR = path.join(SRC_DIR, "plugins");
 
 // ---- 从 i18n.tsx 源码提取 const zh = {...} / const en = {...} 的键值 ----
 // 扫描器跳过字符串内容，大括号配对不受文案里的 {占位符} 干扰
 function extractObject(src, marker) {
   const start = src.indexOf(marker);
-  if (start < 0) throw new Error(`i18n.tsx 中找不到 ${marker}`);
+  if (start < 0) throw new Error(`找不到 ${marker}`);
   let i = src.indexOf("{", start);
   let depth = 0;
   let quote = null;
@@ -61,35 +64,67 @@ function walk(dir, out = []) {
   return out;
 }
 
+function checkPair(label, zh, en, errors) {
+  const enKeys = new Set(en.keys());
+  const zhKeys = new Set(zh.keys());
+  for (const k of zhKeys) if (!enKeys.has(k)) errors.push(`${label}：en 缺少 key「${k}」（zh 第 ${zh.get(k).line} 行）`);
+  for (const k of enKeys) if (!zhKeys.has(k)) errors.push(`${label}：zh 缺少 key「${k}」（en 第 ${en.get(k).line} 行）`);
+  for (const [k, v] of zh) {
+    const e = en.get(k);
+    if (!e) continue;
+    const a = [...v.placeholders].sort().join(",");
+    const b = [...e.placeholders].sort().join(",");
+    if (a !== b) errors.push(`${label}：key「${k}」占位符不一致，zh={${a}} en={${b}}`);
+  }
+}
+
 const src = fs.readFileSync(I18N_FILE, "utf8");
 const zh = parseEntries(extractObject(src, "const zh"));
 const en = parseEntries(extractObject(src, "const en"));
 
 const errors = [];
-const enKeys = new Set(en.keys());
+checkPair("应用词典", zh, en, errors);
 const zhKeys = new Set(zh.keys());
 
-for (const k of zhKeys) if (!enKeys.has(k)) errors.push(`en 缺少 key「${k}」（zh 第 ${zh.get(k).line} 行）`);
-for (const k of enKeys) if (!zhKeys.has(k)) errors.push(`zh 缺少 key「${k}」（en 第 ${en.get(k).line} 行）`);
-
-for (const [k, v] of zh) {
-  const e = en.get(k);
-  if (!e) continue;
-  const a = [...v.placeholders].sort().join(",");
-  const b = [...e.placeholders].sort().join(",");
-  if (a !== b) errors.push(`key「${k}」占位符不一致：zh={${a}} en={${b}}`);
+// ---- 插件词典 ----
+const pluginKeys = new Map(); // 插件目录名 → Set<key>
+if (fs.existsSync(PLUGINS_DIR)) {
+  for (const e of fs.readdirSync(PLUGINS_DIR, { withFileTypes: true })) {
+    if (!e.isDirectory() || e.name.startsWith(".")) continue;
+    const file = path.join(PLUGINS_DIR, e.name, "i18n.ts");
+    if (!fs.existsSync(file)) continue;
+    const label = `插件 ${e.name} 的词典`;
+    try {
+      const text = fs.readFileSync(file, "utf8");
+      const pzh = parseEntries(extractObject(text, "const zh"));
+      const pen = parseEntries(extractObject(text, "const en"));
+      checkPair(label, pzh, pen, errors);
+      pluginKeys.set(e.name, new Set(pzh.keys()));
+    } catch (err) {
+      errors.push(`${file}：${err.message}`);
+    }
+  }
 }
 
-const used = new Set();
 const refRe = /\b(?:t|translate)\(\s*(["'])((?:[^\\]|\\.)*?)\1/g;
+const used = new Set();
+const usedByPlugin = new Map([...pluginKeys].map(([name]) => [name, new Set()]));
+const pluginOf = (file) => {
+  const rel = path.relative(SRC_DIR, file).split(path.sep);
+  return rel[0] === "plugins" && rel.length > 2 ? rel[1] : null;
+};
+
 for (const file of walk(SRC_DIR)) {
   if (path.resolve(file) === path.resolve(I18N_FILE)) continue; // 定义文件自身跳过
+  const own = pluginKeys.get(pluginOf(file));
   const text = fs.readFileSync(file, "utf8");
   for (const m of text.matchAll(refRe)) {
-    used.add(m[2]);
-    if (!zhKeys.has(m[2])) {
+    const key = m[2];
+    used.add(key);
+    usedByPlugin.get(pluginOf(file))?.add(key);
+    if (!zhKeys.has(key) && !own?.has(key)) {
       const rel = path.relative(ROOT, file);
-      errors.push(`${rel} 引用了未定义的 key「${m[2]}」`);
+      errors.push(`${rel} 引用了未定义的 key「${key}」（应用词典与本插件词典里都没有）`);
     }
   }
 }
@@ -101,7 +136,16 @@ if (errors.length) {
   for (const e of errors) console.error(`  - ${e}`);
   process.exit(1);
 }
-console.log(`✓ i18n 检查通过：zh/en 各 ${zh.size} 个 key 对齐，引用无悬空`);
+let hint = "";
 if (unused.length) {
-  console.log(`  （提示：${unused.length} 个 key 当前未被静态引用，可能供动态拼接：${unused.slice(0, 10).join(", ")}${unused.length > 10 ? " …" : ""}）`);
+  hint = `  （提示：${unused.length} 个 key 当前未被静态引用，可能供动态拼接：${unused.slice(0, 10).join(", ")}${unused.length > 10 ? " …" : ""}）`;
 }
+for (const [name, keys] of pluginKeys) {
+  const dead = [...keys].filter((k) => !usedByPlugin.get(name)?.has(k));
+  if (dead.length) hint += `\n  （提示：插件 ${name} 的词典有 ${dead.length} 个 key 未被引用：${dead.join(", ")}）`;
+}
+console.log(
+  `✓ i18n 检查通过：zh/en 各 ${zh.size} 个 key 对齐，引用无悬空` +
+    (pluginKeys.size ? `；插件词典 ${pluginKeys.size} 份` : "")
+);
+if (hint) console.log(hint);

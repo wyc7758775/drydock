@@ -1,6 +1,7 @@
 # Drydock 插件化：核心边界（决策文档）
 
-> 状态：**待拍板**（第 11 节三个问题未答前，不写代码）
+> 状态：**M0、M1 已落地**（M0 2026-11-05；M1 2026-12-07）。D1 有效；第 11 节第 2 问已由本人回答：
+> **第一个插件是同步插件**（不是 codex，也不是 Mermaid）；M2（`Tab.content`）继续冻结——同步插件的界面走侧栏 / 设置 / 常驻按钮，不占标签内容。
 > 本文件是"内核 / 桥接层 / 插件"三层的唯一口径。与代码冲突时，以本文件为准，代码改动需说明。
 > 关联：`AGENTS.md`（DDD 纪律 + 文档地图）、`docs/plans/PLAN.md`（任务）、
 > 产品权威：`D:/ProgramData/NoteShare/note-share产品日记/note-share产品方向与架构.md`（产品方向与架构）、
@@ -23,7 +24,7 @@ Drydock 现在是"一个会做很多事的应用"。要变成"一个**宿主** +
 ```
 ┌──────────────────────────────────────────────────────────┐
 │ 插件层  editor / scene / canvas / pdf / mermaid /        │
-│         publish / outline-home / agent-workflow …        │
+│         publish / outline-home / sync（第一个）/ …        │
 │         只 import 桥接层。零 IO，零直接 import 内核模块。 │
 └──────────────────────────┬───────────────────────────────┘
                            │  唯一契约面（带版本号）
@@ -40,6 +41,9 @@ Drydock 现在是"一个会做很多事的应用"。要变成"一个**宿主** +
 ```
 
 **依赖方向单向**：插件 → 桥接层 → 内核。内核**一行都不 import 插件**（这条由 eslint 机器闸门保证，见 D3）。
+
+> M1 落地后的实际位置（2026-12-07）：`src/kernel/`（`api.ts` 契约 / `plugin-host` 宿主 / `bridge` 桥接实现 / `registry` 注册表 /
+> `composition` 组合根）与 `src/plugins/`（`index.ts` 清单 + 各插件目录）。**已实现的契约见第 7 节末**；下面的草案保持原样作设计意图。
 
 ---
 
@@ -139,7 +143,8 @@ Drydock 现在是"一个会做很多事的应用"。要变成"一个**宿主** +
 | 文件树 + 搜索 | `Sidebar.tsx` + `FileTree.tsx` | 插件 `explorer`（默认开） | 中偏难（承载大量入口） |
 | 设置界面 | `SettingsModal.tsx` | 插件 `settings-ui` | 低 |
 | 主题预设 / 配色 | `domain/theme-tokens.ts` | 内置插件（延后） | 低 |
-| agent 工作流 | **还没有** | 插件 `agent-workflow`（第一个真正的新插件） | — |
+| agent 工作流 | **还没有** | 插件 `agent-workflow` | — （2026-12-07：首个插件改为 `sync`，agent-workflow 随聊天面板降级） |
+| 库同步 | **还没有** | 插件 `sync`（第一个正式插件） | — |
 | Markdown 解析/导出 | `lib/markdown.ts` / `mdRender.ts` | 暂留内核（被 editor 与 publish 共用 → 属于共享设施，见第 12 节风险） |
 
 > 注意最后一行：`lib/markdown.ts` 这类**被两个插件共用的纯函数**，放内核会虚胖，放某个插件会被另一个插件 import（跨插件依赖）。
@@ -293,20 +298,44 @@ export interface Plugin {
 - `ctx` 里的东西**全部**是"面向插件的语义 API"，任何 `ctx.xxx` 都能在文档里查到一句业务语言描述。查不到的，说明它不该在桥接层。
 - 桥接层不许出现 `Workspace` / `EventBus` / `Backend` 的**类实例**。只出现方法。
 
+### 7.1 M1 实际落地的契约（2026-12-07，`src/kernel/api.ts`，`HOST_API = 1`）
+
+以代码为准；与上面草案的差异在此登记，不回改草案。
+
+| 命名空间 | 已实现 | 与草案的差异 / 说明 |
+|---|---|---|
+| `manifest` | `id / name / version / hostApi / description? / core?` | id 规则 `^[a-z0-9][a-z0-9._-]{0,63}$`；`hostApi` 不匹配的插件被宿主拒绝 |
+| `vault` | `tree / readNote / readAsset / search / onChange` | `onChange` 只报**外部**改动；应用内写入经 `events` 订阅 |
+| `notes` | `create / rename / trash / move / saveContent / importMarkdown` | 草案里的 `publish` 没进桥接层（对外动作，等发布插件化时再定权限档） |
+| `assets` | `createScene / createCanvas / saveScene / saveImage / rename / move / trash` | 草案没有这一组；写入口 D4 表的要求照旧 |
+| `files` | `create / rename / trash` | 草案没有；对应 `FolderService` |
+| `directory` | `all / resolve` | 草案放在 K2 的暴露清单里，这里补成命名空间 |
+| `events` | `on / onOwn / emitOwn` | 新增 `onOwn`：插件之间靠 `plugin:<id>:<name>` 事件解耦（K3） |
+| `workspace` | `openTab / activePath / subscribe` | `openTab` 与界面点击共用 `openInWorkspace`（Home 全局唯一等规则只有一份） |
+| `settings` | `get / set / onChange` | 落在偏好 `plugins.<id>.<key>`；`enabled` 是宿主保留键 |
+| `i18n` | `register / t / useT` | 新增 `useT`：组件里切语言才重渲染 |
+| `log` | `info / warn / error` | 带插件 id 前缀 |
+| `ui` | `registerSettingsSection / registerSidebarTab / registerButton` | 常驻按钮落点：`sidebar-bottom`、`title-right` |
+
+**还没建**（空注册表是负债，等有使用者再加）：`ui.registerView`（牵涉 M2）、`menus`、`slash`、`commands`、
+`exporters`、`workflows`、`proc.spawn`、`dialog / shell / notify`。
+
+**生命周期**：插件随**仓库会话**启停——打开仓库 → `activate(ctx)`；切换或关闭仓库 → `deactivate()` + 逆序释放 ctx 上登记的一切。
+开关是应用级事实（跨仓库一致），落在偏好 `plugins.<id>.enabled`。`activate` 是异步的：途中被停用时，它迟到的登记会被当场释放。
+
 ---
 
-## 8. 现有代码的边界违规（按 AGENTS.md 要求报告，不擅自扩大）
+## 8. 现有代码的边界违规（2026-12-07 更新：#1–#3 已修，#4 进行中）
 
-发现 4 处，按严重度排：
-
-| # | 位置 | 违规 | 修复方向 | 是否阻塞插件化 |
+| # | 位置 | 违规 | 处置 | 状态 |
 |---|---|---|---|---|
-| 1 | `Editor.tsx:370`、`CanvasPanel.tsx:1248`、`OutlineItemView.tsx:184`、`outline/store.ts:65/126/192`、`Sidebar.tsx:250/253/260/269` | UI **直接**调 `backend.writeNote/renamePath/deletePath`，绕过 `NoteService` → 不发事件 → `NoteDirectory`/文件树漂移 | 全部改走 `notes.saveContent` / `assets.rename`（D4）。**建议作为插件化第 0 步先修**，因为它同时把 D4 的 API 逼出来 | **是** |
-| 2 | `src/domain/directory.ts:5` | 领域层直接 `import { backend }` 做 IO（AGENTS.md：domain 无 IO） | `NoteDirectory` 只保留索引逻辑；初始化数据由 application 层注入（`init(entries)` / 或订阅 `vaultSynced` 事件） | 否，但会传染 |
-| 3 | `src/domain/provider.tsx:6` | domain 反向 import application（`NoteService`），组合根放在了领域层 | 组合根上移到 `src/kernel/composition.ts`，`provider.tsx` 只做 React context | 否，但会在建 `kernel/` 时顺手解决 |
-| 4 | `PaneView.tsx` 9 个 `on*` prop 由 `App.tsx` 逐一接线 | 新入口 = 改 `App.tsx`，违反"发布方不知道订阅者"的精神 | 第 6 节注册表 | **是（就是插件化的主战场）** |
+| 1 | `Editor` / `CanvasPanel` / `OutlineItemView` / `outline/store` / `Sidebar` 直调 `backend.writeNote` 等 | UI 绕过 `NoteService`，不发事件 | 全部改走 `notes.saveContent` / `assets.*` / `files.*` | **已修（M0）**，lint 闸门守着 |
+| 2 | `src/domain/directory.ts` | 领域层直接 import backend 读树 | 读树函数由调用方注入：`NoteDirectory.init(loadTree)` | **已修（M1）**；领域层现在只剩 `import type` |
+| 3 | `src/domain/provider.tsx` | 组合根放在领域层（domain 反向 import application） | 搬到 `src/kernel/composition.ts`；React 绑定搬到 `src/kernel/domain-ctx.tsx`；原文件删除 | **已修（M1）** |
+| 4 | `PaneView` 9 个 `on*` prop 由 `App.tsx` 逐一接线；设置 / 侧栏入口写死 | 新入口 = 改宿主组件 | 第 6 节注册表：M1 建了 2（侧栏页签）/ 9（设置分区）/ 11（标题栏与底栏按钮）三个，宿主组件已从注册表渲染；内置入口还没搬上去 | **进行中** |
 
-> 第 1 条要特别注意：它意味着**现在的"权威唯一"其实已被打穿**（有 9 处旁路写）。插件化之前先补，否则插件会照着这个坏例子写。
+> 另有两处闸门暂未覆盖的存量：`App.tsx` 仍装配应用级服务并直接读 `backend`；`src/domain/vault.ts` 用了 `useSyncExternalStore`（领域层里的 React 钩子）。
+> `AudioBlock` 直接值导入 `application/voice-service`，在 lint 闸门里是显式例外，等语音搬成插件时收口。
 
 ---
 
@@ -317,9 +346,9 @@ export interface Plugin {
 | 步 | 内容 | 验收 |
 |---|---|---|
 | **M0** | 修违规 #1（写权收口）+ `assets.*` API | `grep -rn "backend.writeNote" src/components src/outline` → 0；手改 Home 节点后文件树/目录同步更新 |
-| **M1** | 建 `src/kernel/` 骨架：`plugin-host.ts` + `api.ts` + 注册表空实现；**零功能迁移**；配 eslint 闸门 | typecheck 0；`npm run lint` 0 error；内核不认识任何插件名（grep 插件名 → 0） |
+| **M1** | ✅ 2026-12-07 落地。建 `src/kernel/`：`plugin-host` + `api` + 注册表 + `bridge` + 组合根（从 `domain/provider.tsx` 搬来）；首批三个入口注册表接进界面；eslint 分层闸门 | typecheck 0；lint 0 error；内核不出现任何插件名（`grep -rniE "dev-sample\|devSample\|builtinPlugins" src/kernel` → 0）；`npm run check:kernel` 53 条断言 |
 | **M2** | `Tab.path` → `Tab.content = {kind, ref}`；`PaneView` if/else 链换 `registerView`，**内置视图仍写在内核侧注册**（先不改文件位置，只改接线方式） | 16 种打开方式（md/图片/音频/pdf/手绘/白板/Home）全部可用；未认领文件落 fallback |
-| **M3** | **第一个真插件：agent-workflow（codex）**。纯新增，验证契约（尤其 `proc.spawn` + `workflows.register`） | 点"派发"→ codex 跑 → 结果回来；插件目录外 grep `codex` → 只命中插件 |
+| **M3** | **第一个真插件：`sync`（同步插件）**。纯新增，验证契约（尤其 `settings` 与三个入口注册表） | 见产品日记 `产品TODO.md` 第一节 S 系列（S0 PRD 起） |
 | **M4** | 搬 Mermaid（最小、无状态，验证 codeblock 注册表） | 卸载插件后 ```mermaid 块退化为普通代码块 |
 | **M5** | 搬 PDF；搬 Excalidraw + Canvas（同一族，共享资产存储） | 插件目录外 grep `excalidraw`/`pdfjs` → 0；`package.json` 依赖是否可移出待观察（Vite 仍会打包） |
 | **M6** | 搬发布/导出；搬 Home 大纲；搬文件树/搜索 | 每步单独 PR，单独回滚 |
@@ -341,20 +370,16 @@ export interface Plugin {
 
 ---
 
-## 11. 待你拍板（三个问题，答完才动 M0）
+## 11. 三个问题（2026-12-07 的答案）
 
-1. **D1 三权分立认不认？** —— 内核管"笔记还在不在、叫什么"，插件管"长什么样、怎么改"。
-   这条决定了未来能不能换编辑器和视图，也决定了 tiptap 最终要搬出内核。
+1. **D1 三权分立认不认？** —— 认（产品日记 12-03 记为"仍然有效"）。
    （代价：编辑器迁移是 M7，工作量最大的一步。）
 
-2. **M3 的第一个插件选 agent-workflow（codex）还是 Mermaid？**
-   - codex：**纯新增**，能验证最难的 `proc.spawn` + 流式输出，直接接上产品文档的闭环，但契约要是错了改动面大。
-   - Mermaid：**最小**，能验证 codeblock 注册表，风险低但信息量也小。
-   - 我倾向 **codex**：它同时是产品主线，做错也能退化成"内置功能"。
+2. **M3 的第一个插件选 agent-workflow（codex）还是 Mermaid？** —— 都不是。**本人 12-07 指定：同步插件**
+   （同步到本人的 NAS，希望 P2P、分布式数据结构、实时）。codex 那条线随聊天面板（R1）一起降级。
 
-3. **P1 允许"内核暂时还认识几个插件"吗？**
-   严格执行 D3 意味着 M2 就要把 `PaneView` 里 6 个视图全改成注册式（含 Home）。
-   折中做法：M2 只做"接线方式改成注册表"，**文件仍留在 `src/components/`**，M4–M7 再逐步搬目录。我建议折中——否则 M2 会变成一次大爆炸重写。
+3. **P1 允许"内核暂时还认识几个插件"吗？** —— 暂时不用答：M2 继续冻结。M1 的入口注册表只建了有使用者的三个
+   （侧栏页签 / 设置分区 / 常驻按钮），内置入口一个都没搬，文件位置不动。等第一个需要"标签内容视图"的插件出现时再答。
 
 ---
 

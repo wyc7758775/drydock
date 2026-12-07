@@ -4,10 +4,13 @@ import { useSettings } from "./i18n";
 import {
   createDomain,
   DomainProvider,
+  openInWorkspace,
   useDomain,
   useWorkspaceVersion,
   type Domain,
-} from "./domain/provider";
+  type OpenOptions,
+} from "./kernel";
+import { builtinPlugins } from "./plugins";
 import { VaultRegistry, type VaultRef } from "./domain/vault";
 import { VaultService } from "./application/vault-service";
 import { setMainWindowSize, trackMainWindowSize } from "./backend/window-size";
@@ -60,7 +63,7 @@ export default function App() {
         if (last) {
           const ref = await service.open(last.path);
           if (!alive) return;
-          const next = { domain: createDomain(), vault: ref };
+          const next = { domain: createDomain({ plugins: builtinPlugins }), vault: ref };
           sessionRef.current = next;
           setSession(next);
           void setMainWindowSize(); // 冷启动直接进工作区：也要按记忆尺寸恢复
@@ -81,7 +84,7 @@ export default function App() {
   const openVault = useCallback(
     async (path: string) => {
       const ref = await service.open(path);
-      const next = { domain: createDomain(), vault: ref };
+      const next = { domain: createDomain({ plugins: builtinPlugins }), vault: ref };
       sessionRef.current?.domain.dispose();
       sessionRef.current = next;
       setSession(next);
@@ -159,20 +162,9 @@ function VaultApp({
   const navApplyingRef = useRef(false);
 
   // 打开笔记/画板：单击替换活动栏当前标签，Ctrl+点击当前栏新标签，Ctrl+Shift+点击在右侧拆新栏。
-  // Home 是固定入口且全局唯一：已开则激活所在栏（不再开第二个）
+  // 规则只有一份（内核 openInWorkspace）：Home 全局唯一等约束与插件的 ctx.workspace.openTab 共用
   const openNote = useCallback(
-    (path: string, opts?: { newTab?: boolean; newPane?: boolean }) => {
-      if (path === HOME_PATH) {
-        for (const pane of workspace.paneList) {
-          const hit = pane.tabs.find((tb) => tb.path === HOME_PATH);
-          if (hit) {
-            workspace.activateTab(pane.id, hit.id);
-            return;
-          }
-        }
-      }
-      workspace.open(path, opts?.newPane ? "newPane" : opts?.newTab ? "newTab" : "replace");
-    },
+    (path: string, opts?: OpenOptions) => openInWorkspace(workspace, path, opts),
     [workspace]
   );
 
@@ -366,7 +358,7 @@ function VaultApp({
   // （按仓库记忆；文件已删/改名则回退到 Workflowy 大纲）。
   const lastNoteKey = `drydock.lastNote.${vault.id}`;
   useEffect(() => {
-    void directory.init();
+    void directory.init(() => backend.tree()); // 领域层不读盘：读树函数由这里注入
     void outline.init().then(async () => {
       if (workspace.activePath) return;
       const last = localStorage.getItem(lastNoteKey);

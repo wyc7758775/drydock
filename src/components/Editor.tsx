@@ -15,7 +15,7 @@ import { useSettings, translate, currentLang } from "../i18n";
 import type { SlashItem } from "./SlashMenu";
 import { buildRaw, parseNote } from "../lib/frontmatter";
 import { forEditor, forSave } from "../lib/markdown";
-import { useDomain, useDirectoryVersion } from "../domain/provider";
+import { useDomain, useDirectoryVersion } from "../kernel";
 import { sanitizeFileName } from "../lib/files";
 import {
   CustomImage,

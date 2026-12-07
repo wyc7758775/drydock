@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { Editor as TipTapEditor } from "@tiptap/react";
 import { backend } from "../backend";
 import { useSettings } from "../i18n";
-import { useDomain } from "../domain/provider";
+import { useDomain } from "../kernel";
 import { getPublishConfig, setPublishConfig } from "../lib/config";
 import { tagsOf } from "../lib/frontmatter";
 import { composeArticleHtml, inlineAssets } from "../lib/exportHtml";

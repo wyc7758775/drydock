@@ -1,7 +1,17 @@
-// 设置弹窗：左侧导航（外观 / 光标 / 主题方案 / 关于）+ 右侧内容面板。
+// 设置弹窗：左侧导航（外观 / 光标 / 主题方案 / 关于 / 插件 + 插件注册的分区）+ 右侧内容面板。
 // 遮罩 + 居中卡片 + 缩放淡入；Esc 或点遮罩关闭。
-import { useEffect, useState } from "react";
+// 内置分区暂时还写死在这里（老功能后搬家）；插件分区经内核的设置注册表渲染（D5）。
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useSettings, DEFAULT_ACCENT, type AccentColors, type Lang } from "../i18n";
+import {
+  HOST_API,
+  PluginBoundary,
+  PluginIcon,
+  safeText,
+  useDomain,
+  useRegistryVersion,
+  type PluginStatus,
+} from "../kernel";
 import ThemeManager from "./ThemeManager";
 import { Icon, type IconName } from "./icons";
 import {
@@ -530,15 +540,70 @@ function AboutPanel() {
   );
 }
 
+/* ---------- 插件管理（内核自己的分区：列出 / 启停 / 状态） ---------- */
+
+function statusLabel(t: (key: string) => string, s: PluginStatus): string {
+  if (s === "active") return t("pluginStatusActive");
+  if (s === "inactive") return t("pluginStatusInactive");
+  if (s === "disabled") return t("pluginStatusDisabled");
+  return t("pluginStatusError");
+}
+
+function PluginsPanel() {
+  const { t } = useSettings();
+  const { plugins } = useDomain();
+  useSyncExternalStore(plugins.subscribe, plugins.getVersion, plugins.getVersion);
+  const list = plugins.states();
+
+  return (
+    <div className="settings-panel">
+      {list.length === 0 && <p className="settings-hint">{t("pluginEmpty")}</p>}
+      {list.map((p) => (
+        <section className="settings-section" key={p.id}>
+          <div className="settings-section-head">
+            <h3>{p.name}</h3>
+            {!p.core && (
+              <Toggle
+                label={t("pluginEnabled")}
+                value={p.enabled}
+                onChange={(v) => void plugins.setEnabled(p.id, v)}
+              />
+            )}
+          </div>
+          <div className="settings-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <span className="settings-label">{t("pluginId")}</span>
+              <span className="settings-value">{p.id}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="settings-label">{t("pluginVersion")}</span>
+              <span className="settings-value">{p.version}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="settings-label">{t("pluginStatus")}</span>
+              <span className="settings-value">{statusLabel(t, p.status)}</span>
+            </div>
+            {p.error && <div className="text-[0.8rem]" style={{ color: "#dc2626" }}>{p.error}</div>}
+          </div>
+        </section>
+      ))}
+      <p className="settings-hint">
+        {t("pluginHostApi")}: {HOST_API}
+      </p>
+    </div>
+  );
+}
+
 /* ---------- 弹窗骨架 ---------- */
 
-type NavKey = "appearance" | "caret" | "scheme" | "about";
+type NavKey = "appearance" | "caret" | "scheme" | "about" | "plugins";
 
 const NAV: { key: NavKey; labelKey: string; icon: IconName }[] = [
   { key: "appearance", labelKey: "settingsAppearance", icon: "palette" },
   { key: "caret", labelKey: "settingsCaret", icon: "caretThick" },
   { key: "scheme", labelKey: "themeScheme", icon: "swatch" },
   { key: "about", labelKey: "settingsAbout", icon: "info" },
+  { key: "plugins", labelKey: "settingsPlugins", icon: "diagram" },
 ];
 
 const DESC_KEY: Record<NavKey, string> = {
@@ -546,11 +611,14 @@ const DESC_KEY: Record<NavKey, string> = {
   caret: "settingsCaretDesc",
   scheme: "themeSchemeDesc",
   about: "settingsAboutDesc",
+  plugins: "settingsPluginsDesc",
 };
 
 export default function SettingsModal({ onClose }: { onClose: () => void }) {
   const { t } = useSettings();
-  const [active, setActive] = useState<NavKey>("appearance");
+  const { plugins } = useDomain();
+  useRegistryVersion(plugins.ui.settings); // 插件启停时，左侧分区跟着增删
+  const [active, setActive] = useState<string>("appearance");
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -567,6 +635,16 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
     });
   }, []);
 
+  const sections = plugins.ui.settings.all();
+  // 选中的分区随插件停用而消失时，回到第一项
+  const exists = NAV.some((n) => n.key === active) || sections.some((s) => s.id === active);
+  const current = exists ? active : "appearance";
+  const section = sections.find((s) => s.id === current);
+  const builtin = NAV.find((n) => n.key === current);
+  // current 要么是内置分区，要么是插件分区（exists 已保证），所以 builtin 在非插件分支必有值
+  const title = section ? safeText(section.title) : t(builtin!.labelKey);
+  const desc = section ? safeText(section.description ?? (() => "")) : t(DESC_KEY[builtin!.key]);
+
   return (
     <div className="settings-mask" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="settings-card" role="dialog" aria-label={t("settings")}>
@@ -581,23 +659,46 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
             {NAV.map((item) => (
               <button
                 key={item.key}
-                className={`settings-nav-item ${active === item.key ? "active" : ""}`}
+                className={`settings-nav-item ${current === item.key ? "active" : ""}`}
                 onClick={() => setActive(item.key)}
               >
                 <Icon name={item.icon} size="sm" />
                 <span>{t(item.labelKey)}</span>
               </button>
             ))}
+            {sections.map((s) => (
+              <button
+                key={s.id}
+                className={`settings-nav-item ${s.id === current ? "active" : ""}`}
+                onClick={() => setActive(s.id)}
+              >
+                {s.icon ? <PluginIcon size="sm">{s.icon}</PluginIcon> : null}
+                <span>{safeText(s.title)}</span>
+              </button>
+            ))}
           </nav>
           <div className="settings-body">
             <div className="settings-panel-head">
-              <h2>{t(NAV.find((n) => n.key === active)!.labelKey)}</h2>
-              <p>{t(DESC_KEY[active])}</p>
+              <h2>{title}</h2>
+              <p>{desc}</p>
             </div>
-            {active === "appearance" && <AppearancePanel />}
-            {active === "caret" && <CaretPanel />}
-            {active === "scheme" && <SchemePanel />}
-            {active === "about" && <AboutPanel />}
+            {section ? (
+              <div className="settings-panel">
+                <PluginBoundary fallback={<p className="settings-hint">{t("pluginUiCrashed")}</p>}>
+                  <section.component />
+                </PluginBoundary>
+              </div>
+            ) : current === "appearance" ? (
+              <AppearancePanel />
+            ) : current === "caret" ? (
+              <CaretPanel />
+            ) : current === "scheme" ? (
+              <SchemePanel />
+            ) : current === "about" ? (
+              <AboutPanel />
+            ) : (
+              <PluginsPanel />
+            )}
           </div>
         </div>
       </div>

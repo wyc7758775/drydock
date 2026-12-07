@@ -128,6 +128,11 @@ html[data-theme="dark"] ::selection {
 .app-icon > svg [stroke] {
   stroke-width: var(--icon-stroke, var(--icon-stroke-regular, 1.4));
 }
+/* 插件给的图标：按内核图标尺寸对齐（插件约定：图标外包一层 .app-icon.chrome-icon） */
+.chrome-icon {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+}
 
 /* ---------- 侧栏（Obsidian 式：顶部双 Tab + 底部仓库 + 右缘拖宽） ---------- */
 .sidebar {
@@ -1903,6 +1908,35 @@ body {
 .win-controls .cap-close:hover {
   background: #e81123; /* Windows 关闭键的既定红 */
   color: #fff;
+}
+
+/* 插件常驻按钮槽：标题栏右端、窗口按钮左侧（ctx.ui.registerButton zone="title-right"）。
+   按钮本体由插件自己画，这里只给槽位与按钮的底色反馈 */
+.chrome-slot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  align-self: center;
+  gap: 2px;
+  padding: 0 2px;
+}
+.chrome-slot > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  min-width: 26px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-faint);
+  font-size: 0.733rem;
+  padding: 0 6px;
+}
+.chrome-slot > button:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
 }
 
 /* macOS：系统红绿灯悬浮左上（titleBarStyle=overlay），侧栏顶排与其让位；

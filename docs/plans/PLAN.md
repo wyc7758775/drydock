@@ -1,5 +1,60 @@
 # Plan
 
+## 轮次 2026-12-07：插件系统（插件化 M1）· 当务之急第一刀
+
+### 目标
+
+让 Drydock 有一个真的能插东西的内核：插件只认桥接层，入口从注册表渲染，边界由 lint 机器守。
+对应产品日记 `产品TODO.md` 第一节 M1.1–M1.4；口径 `docs/plugin-architecture.md`（7.1 节是实际契约）。
+
+### 约束
+
+- 本人 12-07 拍板的顺序：插件系统 → 同步插件 → 任务看板；第一个插件是同步插件（不在本轮）。
+- M2（`Tab.content`）继续冻结；内置功能一个都不搬（新功能先吃狗粮，老功能后搬家）。
+- 范围按 M0 PRD「下一步」：`src/kernel/` + 组合根搬出 `domain/` + lint 闸门扩到 domain → application。
+- 事件契约只加不改。本轮成果在分支 `feat/plugin-kernel-m1` 上（2026-12-08 推到远程），main 未合，等本人点头。
+
+### 方案
+
+| 取舍 | 选择 | 没选的两条路 |
+| --- | --- | --- |
+| 闸门实现 | ESLint 内置 `no-restricted-imports`（分组 + 正则白名单） | 装 `eslint-plugin-import`（多一套依赖）；继续靠人肉 |
+| 插件配置存放 | 并进偏好 `plugins.<id>`（走现有持久化与事件） | 另开一个 localStorage key（第二份事实）；单独的配置文件 |
+| 插件生命周期 | 跟仓库会话走（开仓库激活，换仓库逆序释放） | 应用级常驻（插件拿不到仓库上下文）；随 React 树挂载（StrictMode 会重复激活） |
+| 验收手段 | Node 冒烟测试（假后端）+ web 模式浏览器烟测 | 只靠浏览器（慢，且本机截图通道不稳） |
+
+### Tasks
+
+- [x] K1 契约 `src/kernel/api.ts`（`HOST_API = 1`；manifest / vault / notes / assets / files / directory / events / workspace / settings / i18n / log / ui）· evidence: typecheck 0；插件目录只 import 它（lint 闸门）
+- [x] K2 宿主与注册表：`plugin-host`（注册 / 启停 / 崩溃隔离 / 逆序释放）、`registry`、`registries`、`bridge` · evidence: `npm run check:kernel` → 53 条断言；抓出并修掉 2 个 bug（激活途中被停用后迟到的登记泄漏；同 id 顶替后被顶替者的释放函数误删顶替者）
+- [x] K3 组合根上移：`createDomain` → `kernel/composition.ts`，React 绑定 → `kernel/domain-ctx.tsx`，`domain/provider.tsx` 删除，15 个文件的 import 改指向 `kernel` · evidence: `grep -rn "domain/provider" src` → 0；`src/domain` 对 backend / application / kernel 只剩 `import type`
+- [x] K4 领域层去 IO：`NoteDirectory.init(loadTree)`，读树函数由调用方注入 · evidence: lint 的 domain 闸门通过
+- [x] K5 事件与偏好扩字段：`PluginEvent`（`plugin:<id>:<name>`，`EventBus.onPlugin / emitPlugin`）；偏好新增 `plugins` 表（进领域时校验可往返 JSON）· evidence: check:kernel 第 1 组（自有事件被另一个插件收到）、第 8 组（配置校验）
+- [x] U1 入口注册表接进界面：设置分区（`SettingsModal`）/ 侧栏页签与底栏按钮（`Sidebar`）/ 标题栏右端按钮（`PaneTabs`）+ 设置里的「插件」管理页 · evidence: web 模式烟测——样例插件的入口全部出现；停用后全部消失、选中的页签退回文件页；启用后恢复
+- [x] U2 崩溃隔离 `PluginBoundary`（单插件界面 throw 不拖垮宿主）· evidence: 样例面板点「让这个面板崩一次」→ 只显示兜底文案，设置窗口其余分区照常可切
+- [x] S1 开发期样例插件 `src/plugins/dev-sample`（生产构建不注册）· evidence: `grep -l "dev-sample" dist/assets/*.js` → 无命中
+- [x] G1 lint 分层闸门（内核 / 插件 / 领域 / 界面四组）· evidence: 注入 9 处违规 → 9 errors；撤掉 → 0 errors / 79 warnings（与基线相同）
+- [x] G2 i18n 门禁扩展到插件词典 · evidence: 注入 `t("crashTypo")` 与删掉 en 的 `crash` → 各报 1 处；还原 → ✓ 407 key + 1 份插件词典
+- [x] G3 第四道门禁 `check:kernel` 进 package.json 与 `check.yml`；`esbuild` 声明为 devDependency · evidence: `npm run check:kernel` ✓；lockfile 记 esbuild 0.25.12
+- [x] R1 全量回归 · evidence: typecheck 0；lint 0 error / 79 warning；check:i18n ✓；check:theme ✓；vite build ✓
+
+### 验收
+
+- `npm run typecheck && npm run lint && npm run check:i18n && npm run check:theme && npm run check:kernel && npm run build`
+- `grep -rniE "dev-sample|devSample|builtinPlugins" src/kernel | wc -l` → 0（内核不认识任何插件）
+
+### 风险
+
+- 回滚：main 仍在 df6d67f，没并入之前删掉分支 `feat/plugin-kernel-m1` 即可；并入之后用 `git revert`。
+- 偏好里新增 `plugins` 字段：旧数据没有它 → 归一化为空表；回滚到旧版后这个多出来的字段会被旧版 `normalize` 丢弃。
+- 插件住在 webview 里，关窗即停。同步插件若要后台常驻，需要另做无头宿主（产品日记 12-03 盘点第 4 节已记）。
+- 本机浏览器烟测的截图通道不可用（面板不在前台时不出图），布局改用量取尺寸核对。
+  测试时把开发注册表指向 devvault、测完还原，真实仓库没有被触碰。
+
+---
+
+# 归档：2026-12-03 轮（改名 / 品牌 / 窗口 / 复制路径 / 写权收口 / 文档地图）
+
 ## 目标
 
 （一句话：这次要解决什么）

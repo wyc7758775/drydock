@@ -101,13 +101,18 @@ TOKEN=换成长随机串 PORT=8788 node publish-server.mjs
 
 ```
 src/                前端（React + tiptap + Excalidraw）
+  domain/           领域层：聚合与事件契约（无 IO）
+  application/      应用层：唯一的写路径（笔记 / 附件 / 文件夹 / 偏好）
+  kernel/           内核：组合根 + 插件宿主 + 桥接层契约 api.ts（插件唯一可 import 的模块）
+  plugins/          插件层：只 import kernel/api，读写一律经 ctx
   backend/          后端抽象：tauri.ts（桌面）/ web.ts（浏览器开发）
   components/       编辑器、文件树、发布对话框、画板弹窗
   lib/              frontmatter / markdown 双向转换 / HTML 导出
 scripts/
   dev-server.mjs    浏览器模式的 vault 文件后端
-  check-i18n.mjs    门禁：中英文案 key 对齐 / 引用不悬空
+  check-i18n.mjs    门禁：中英文案 key 对齐 / 引用不悬空（含各插件词典）
   check-theme.mjs   门禁：亮暗主题 CSS 变量成对
+  check-kernel.mjs  门禁：插件宿主生命周期冒烟测试（用例在 kernel-smoke/）
   sync-version.mjs  CI：tag 版本号同步进 package/tauri/Cargo
 assets/brand/       品牌母本（drydock-icon.svg 出应用图标，mark-16.svg 是应用内简化版）
 src-tauri/          Rust 桌面端（命令与 dev-server 一一对应）

@@ -4,7 +4,7 @@
 // 标签条自己处理（插入到指定位置），不进入这里的判定。
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { Pane, DropZone } from "../domain/workspace";
-import { useDomain } from "../domain/provider";
+import { useDomain } from "../kernel";
 import { useSettings } from "../i18n";
 import { backend } from "../backend";
 import { HOME_PATH } from "../outline/store";

@@ -2,7 +2,7 @@
 // 订阅领域事件自动维护索引；wikilink 的存在性检测（resolved/dangling）、
 // "[[" 菜单的候选列表、双链点击跳转，全部问它，不再各自维护名单。
 
-import { backend, type TreeNode } from "../backend";
+import type { TreeNode } from "../backend/types";
 import type { EventBus } from "./events";
 
 export type RefResolution =
@@ -22,8 +22,8 @@ export class NoteDirectory {
 
   constructor(private bus: EventBus) {}
 
-  /** 订阅领域事件并从文件树初始化（App 顶层调用一次） */
-  async init() {
+  /** 订阅领域事件，并用调用方给的读树函数初始化（App 顶层调用一次）。领域层不自己读盘 */
+  async init(loadTree: () => Promise<TreeNode[]>) {
     if (this.off) return;
     this.off = this.bus.on(["noteCreated", "noteRenamed", "noteMoved", "noteTrashed"], (e) => {
       if (e.type === "noteCreated") {
@@ -41,11 +41,11 @@ export class NoteDirectory {
       }
       this.bump();
     });
-    await this.reload();
+    await this.reload(loadTree);
   }
 
-  /** 从文件树全量重建（启动/切仓库时） */
-  async reload() {
+  /** 从文件树全量重建（启动 / 切仓库时）；树由调用方提供 */
+  async reload(loadTree: () => Promise<TreeNode[]>) {
     const flat: DirEntry[] = [];
     const walk = (nodes: TreeNode[]) => {
       for (const n of nodes) {
@@ -53,7 +53,7 @@ export class NoteDirectory {
         else if (n.kind === "folder") walk(n.children ?? []);
       }
     };
-    walk(await backend.tree());
+    walk(await loadTree());
     this.entries = flat;
     this.bump();
   }

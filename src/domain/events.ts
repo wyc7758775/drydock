@@ -104,10 +104,45 @@ export type DomainEvent =
   | PreferencesChanged;
 export type DomainEventType = DomainEvent["type"];
 
-export class EventBus {
-  private handlers = new Map<DomainEventType, Set<(e: DomainEvent) => void>>();
+/**
+ * 插件自有事件：类型固定带 plugin:<id>: 前缀。
+ * 除发布它的插件外，内核、领域层与其它插件都不认识其语义（plugin-architecture 的 K3）。
+ * 内核领域事件与它共用一条总线：跨上下文只走事件（AGENTS.md 第 3 条）对插件同样成立。
+ */
+export interface PluginEvent {
+  type: `plugin:${string}:${string}`;
+  payload: unknown;
+}
+export type BusEvent = DomainEvent | PluginEvent;
 
+type AnyHandler = (e: BusEvent) => void;
+
+export class EventBus {
+  private handlers = new Map<string, Set<AnyHandler>>();
+
+  /** 订阅内核领域事件 */
   on(types: DomainEventType | DomainEventType[], fn: (e: DomainEvent) => void): () => void {
+    return this.subscribe(types, fn as AnyHandler);
+  }
+
+  /** 订阅插件自有事件。领域层与内核不订阅它，只有桥接层转给插件 */
+  onPlugin(types: string | string[], fn: (e: PluginEvent) => void): () => void {
+    return this.subscribe(types, fn as AnyHandler);
+  }
+
+  emit(e: DomainEvent) {
+    this.dispatch(e);
+  }
+
+  /** 只有桥接层调用：类型前缀由它按插件 id 拼好 */
+  emitPlugin(e: PluginEvent) {
+    this.dispatch(e);
+  }
+
+  private subscribe(
+    types: DomainEventType | DomainEventType[] | string | string[],
+    fn: AnyHandler
+  ): () => void {
     const list = Array.isArray(types) ? types : [types];
     const offs = list.map((t) => {
       let set = this.handlers.get(t);
@@ -118,7 +153,7 @@ export class EventBus {
     return () => offs.forEach((off) => off());
   }
 
-  emit(e: DomainEvent) {
+  private dispatch(e: BusEvent) {
     this.handlers.get(e.type)?.forEach((fn) => fn(e));
   }
 }

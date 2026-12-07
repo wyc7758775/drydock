@@ -10,7 +10,7 @@ import {
   type Lang,
   type ThemePref,
 } from "./domain/preferences";
-import { createPreferencesContext } from "./application/preferences-service";
+import { appContext } from "./kernel/app-context";
 type Vars = Record<string, string | number>;
 
 const zh: Record<string, string> = {
@@ -419,6 +419,21 @@ const zh: Record<string, string> = {
   themeSchemeDesc: "内置与自定义主题方案",
   settingsAbout: "关于",
   settingsAboutDesc: "版本与自动更新",
+
+  // ---- 设置 · 插件 ----
+  settingsPlugins: "插件",
+  settingsPluginsDesc: "启用、停用与运行状态",
+  pluginEmpty: "还没有插件。第一个插件是同步插件。",
+  pluginEnabled: "启用",
+  pluginId: "标识",
+  pluginVersion: "版本",
+  pluginStatus: "状态",
+  pluginStatusActive: "运行中",
+  pluginStatusInactive: "未启动",
+  pluginStatusDisabled: "已停用",
+  pluginStatusError: "出错",
+  pluginHostApi: "契约版本",
+  pluginUiCrashed: "插件界面出错了（其余功能不受影响）",
   caretPreview: "光标预览",
   caretPreviewText: "自定义光标，粗细长短随你",
   settingsAccentHint: "分别用于亮色 / 暗色模式",
@@ -839,6 +854,21 @@ const en: Record<string, string> = {
   themeSchemeDesc: "Built-in & custom theme schemes",
   settingsAbout: "About",
   settingsAboutDesc: "Version & auto-update",
+
+  // ---- Settings · Plugins ----
+  settingsPlugins: "Plugins",
+  settingsPluginsDesc: "Enable, disable & status",
+  pluginEmpty: "No plugins yet. The first one will be Sync.",
+  pluginEnabled: "Enabled",
+  pluginId: "Id",
+  pluginVersion: "Version",
+  pluginStatus: "Status",
+  pluginStatusActive: "Running",
+  pluginStatusInactive: "Not started",
+  pluginStatusDisabled: "Disabled",
+  pluginStatusError: "Error",
+  pluginHostApi: "Host API",
+  pluginUiCrashed: "This plugin's UI crashed (the rest of the app is unaffected)",
   caretPreview: "Caret preview",
   caretPreviewText: "Custom caret — width & length as you like",
   settingsAccentHint: "Used for light / dark mode respectively",
@@ -864,8 +894,8 @@ const en: Record<string, string> = {
 
 const dicts: Record<Lang, Record<string, string>> = { zh, en };
 
-// 应用级单例（main.tsx 挂 SettingsProvider 时装配；与 vault 生命周期无关）
-const { prefs, service: prefsService } = createPreferencesContext();
+// 应用级单例在内核装配（kernel/app-context.ts；与 vault 生命周期无关）
+const { prefs, service: prefsService } = appContext;
 export { prefs as preferences };
 
 export { DEFAULT_ACCENT, type AccentColors, type CustomTheme, type Lang } from "./domain/preferences";
