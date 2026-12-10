@@ -118,9 +118,14 @@ export interface EventsApi {
 }
 
 export interface WorkspaceApi {
-  /** 打开笔记或画板（与界面点击走同一份规则，例如 Home 全局唯一） */
+  /** 打开笔记或画板 */
   openTab(path: string, opts?: OpenOptions): void;
+  /** 打开已注册的主区视图（支持传本插件短 id 如 "main"，或完整键 "<pluginId>:<id>"） */
+  openView(viewId: string, opts?: OpenOptions): void;
+  /** 当前活动标签若是文件，返回路径；若是视图，返回 null */
   activePath(): string | null;
+  /** 当前活动标签若是视图，返回视图 id；若是文件，返回 null */
+  activeViewId(): string | null;
   /** 布局 / 活动标签任何变化时回调 */
   subscribe(fn: () => void): Disposable;
 }
@@ -194,6 +199,41 @@ export interface ChromeButtonContribution {
   component: ComponentType;
 }
 
+/** 宿主传给主区视图组件的导航能力（按需使用） */
+export interface ViewNav {
+  canBack: boolean;
+  canForward: boolean;
+  back(): void;
+  forward(): void;
+}
+
+export interface ViewComponentProps {
+  /** 该标签页当前是否可见且处于活动栏 */
+  active: boolean;
+  nav?: ViewNav;
+}
+
+export interface ViewContribution {
+  id: string;
+  /** 标签页与侧栏入口显示名（渲染时求值，随语言切换） */
+  title: () => string;
+  /** 悬停提示文案；缺省回退 title() */
+  tooltip?: () => string;
+  /** 标签页与侧栏入口图标 */
+  icon: ReactNode;
+  /** 工作台内是否全局唯一（已开则聚焦原标签，不开第二个）；默认 true */
+  singleton?: boolean;
+  /** 是否在左侧栏顶部图标条显示固定入口（与 Workflowy 并排） */
+  navEntry?: boolean;
+  /** 是否允许用户在设置里将其设为启动默认主页 */
+  canBeHome?: boolean;
+  /** 排序权重（小者靠前；内置入口排在最前，插件默认 100） */
+  order?: number;
+  /** 已打开时再次点击入口或标签的回调（例如重置缩放/回到顶层） */
+  onReopen?: () => void;
+  component: ComponentType<ViewComponentProps>;
+}
+
 export interface UiApi {
   /** 设置窗口左侧多一个分区 */
   registerSettingsSection(contribution: SettingsSectionContribution): Disposable;
@@ -201,4 +241,6 @@ export interface UiApi {
   registerSidebarTab(contribution: SidebarTabContribution): Disposable;
   /** 常驻小按钮：状态灯、快捷动作 */
   registerButton(contribution: ChromeButtonContribution): Disposable;
+  /** 主区标签页视图（可选挂侧栏顶部固定入口、可选作为启动默认主页） */
+  registerView(contribution: ViewContribution): Disposable;
 }

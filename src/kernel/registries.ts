@@ -1,11 +1,11 @@
-// 内核的三个入口注册表：设置分区 / 侧栏页签 / 常驻按钮。
-// 只建眼下有使用者的（"空注册表是负债"）；标签内容视图（registerView）、菜单、斜杠命令等
-// 等到有插件需要时再加，那一步才牵涉 Tab.content（plugin-architecture 的 M2）。
+// 内核的入口注册表：设置分区 / 侧栏页签 / 常驻按钮 / 主区视图（M2）。
+// 内置视图与插件视图共用同一个 views 注册表，内核不认识任何具体视图。
 import type {
   ChromeButtonContribution,
   ChromeZone,
   SettingsSectionContribution,
   SidebarTabContribution,
+  ViewContribution,
 } from "./api";
 import { Registry } from "./registry";
 
@@ -25,13 +25,32 @@ export interface ChromeButtonEntry extends ChromeButtonContribution {
   pluginId: string;
 }
 
+export interface ViewEntry extends ViewContribution {
+  /** 注册表键：<插件 id 或 builtin>:<视图 id> */
+  id: string;
+  pluginId: string;
+}
+
+const byOrder = (a: ViewEntry, b: ViewEntry) => (a.order ?? 100) - (b.order ?? 100);
+
 export class UiRegistries {
   readonly settings = new Registry<SettingsSectionEntry>();
   readonly sidebarTabs = new Registry<SidebarTabEntry>();
   readonly buttons = new Registry<ChromeButtonEntry>();
+  readonly views = new Registry<ViewEntry>();
 
   /** 某个落点上的常驻按钮（按登记顺序） */
   buttonsIn(zone: ChromeZone): readonly ChromeButtonEntry[] {
     return this.buttons.all().filter((b) => b.zone === zone);
+  }
+
+  /** 挂在左侧栏顶部图标条的主区视图入口（按 order 稳定排序） */
+  navViews(): readonly ViewEntry[] {
+    return this.views.all().filter((v) => v.navEntry).sort(byOrder);
+  }
+
+  /** 可作为启动默认主页的视图候选（按 order 稳定排序） */
+  homeCandidates(): readonly ViewEntry[] {
+    return this.views.all().filter((v) => v.canBeHome).sort(byOrder);
   }
 }

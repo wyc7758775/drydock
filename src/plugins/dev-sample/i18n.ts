@@ -15,6 +15,10 @@ export const zh = {
   addOne: "加一（写进设置）",
   emit: "发一条自有事件",
   crash: "让这个面板崩一次",
+  viewTitle: "样例视图",
+  viewTooltip: "样例插件的主区视图（验证崩溃隔离）",
+  viewCrash: "让这个视图崩一次",
+  viewHint: "这是插件注册的主区视图：有标签、有侧栏入口，崩了只塌这一页。",
   hint: "只在开发构建里注册；生产包里没有它。",
 };
 
@@ -33,5 +37,9 @@ export const en = {
   addOne: "Add one (persisted)",
   emit: "Emit an own event",
   crash: "Crash this panel once",
+  viewTitle: "Sample view",
+  viewTooltip: "Sample plugin's main view (crash isolation)",
+  viewCrash: "Crash this view once",
+  viewHint: "This is a plugin-registered main view: it has a tab and a sidebar entry, and crashing only kills this page.",
   hint: "Registered in dev builds only; not shipped.",
 };

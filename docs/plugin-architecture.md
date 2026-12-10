@@ -1,7 +1,6 @@
 # Drydock 插件化：核心边界（决策文档）
 
-> 状态：**M0、M1 已落地**（M0 2026-11-05；M1 2026-12-07）。D1 有效；第 11 节第 2 问已由本人回答：
-> **第一个插件是同步插件**（不是 codex，也不是 Mermaid）；M2（`Tab.content`）继续冻结——同步插件的界面走侧栏 / 设置 / 常驻按钮，不占标签内容。
+> 状态：**M0、M1、M2 与首个主区插件（`task-board`）已落地**（M0 2026-11-05；M1 2026-12-07；M2 + `task-board` 2026-12-08）。D1 有效；同步插件顺延至下一刀。
 > 本文件是"内核 / 桥接层 / 插件"三层的唯一口径。与代码冲突时，以本文件为准，代码改动需说明。
 > 关联：`AGENTS.md`（DDD 纪律 + 文档地图）、`docs/plans/PLAN.md`（任务）、
 > 产品权威：`D:/ProgramData/NoteShare/note-share产品日记/note-share产品方向与架构.md`（产品方向与架构）、
@@ -311,14 +310,16 @@ export interface Plugin {
 | `files` | `create / rename / trash` | 草案没有；对应 `FolderService` |
 | `directory` | `all / resolve` | 草案放在 K2 的暴露清单里，这里补成命名空间 |
 | `events` | `on / onOwn / emitOwn` | 新增 `onOwn`：插件之间靠 `plugin:<id>:<name>` 事件解耦（K3） |
-| `workspace` | `openTab / activePath / subscribe` | `openTab` 与界面点击共用 `openInWorkspace`（Home 全局唯一等规则只有一份） |
-| `settings` | `get / set / onChange` | 落在偏好 `plugins.<id>.<key>`；`enabled` 是宿主保留键 |
+| `workspace` | `openTab / openView / activePath / activeViewId / subscribe` | M2 升级 `Tab.content`（文件与视图两种内容），`openView` 统一处理全局唯一（`singleton`）与 `onReopen` |
+| `settings` | `get / set / onChange` | 落在偏好 `plugins.<id>.<key>`；`enabled` 是宿主保留键；应用偏好新增 `homeView`（默认主页 id） |
 | `i18n` | `register / t / useT` | 新增 `useT`：组件里切语言才重渲染 |
 | `log` | `info / warn / error` | 带插件 id 前缀 |
-| `ui` | `registerSettingsSection / registerSidebarTab / registerButton` | 常驻按钮落点：`sidebar-bottom`、`title-right` |
+| `ui` | `registerSettingsSection / registerSidebarTab / registerButton / registerView` | 常驻按钮落点：`sidebar-bottom`、`title-right`；`registerView` 支持 `singleton / navEntry / canBeHome / order / onReopen`，停用时自动释放并关闭其打开的标签页 |
 
-**还没建**（空注册表是负债，等有使用者再加）：`ui.registerView`（牵涉 M2）、`menus`、`slash`、`commands`、
+**还没建**（空注册表是负债，等有使用者再加）：按文件扩展名认领的 `match` 视图、`menus`、`slash`、`commands`、
 `exporters`、`workflows`、`proc.spawn`、`dialog / shell / notify`。
+
+> 事件补充（2026-12-08）：`domain/events.ts` 新增 `noteContentSaved`（载荷仅 `{ path }`），由 `NoteService.saveContent` 发出，供任务看板与未来的同步插件订阅。
 
 **生命周期**：插件随**仓库会话**启停——打开仓库 → `activate(ctx)`；切换或关闭仓库 → `deactivate()` + 逆序释放 ctx 上登记的一切。
 开关是应用级事实（跨仓库一致），落在偏好 `plugins.<id>.enabled`。`activate` 是异步的：途中被停用时，它迟到的登记会被当场释放。

@@ -4,10 +4,9 @@
 // 标签条自己处理（插入到指定位置），不进入这里的判定。
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { Pane, DropZone } from "../domain/workspace";
-import { useDomain } from "../kernel";
+import { PluginBoundary, useDomain, useRegistryVersion } from "../kernel";
 import { useSettings } from "../i18n";
 import { backend } from "../backend";
-import { HOME_PATH } from "../outline/store";
 import PaneTabs, { TAB_MIME } from "./PaneTabs";
 import Editor from "./Editor";
 import EmptyState from "./EmptyState";
@@ -15,7 +14,6 @@ import { emitViewImage } from "./ExcalidrawBlock";
 
 const ScenePanel = lazy(() => import("./ExcalidrawPanel"));
 const CanvasPanel = lazy(() => import("./canvas/CanvasPanel"));
-const HomeView = lazy(() => import("./home/HomeView"));
 const PdfViewer = lazy(() => import("./PdfViewer"));
 
 /** 标签可承载的图片附件 */
@@ -32,8 +30,8 @@ interface Props {
   vaultName: string | null;
   /** 欢迎页/标签条 ＋ "新建笔记"（paneId = 目标栏，folder = 落点文件夹，空 = 库根目录） */
   onNewNote: (paneId: number, folder?: string) => void;
-  /** 欢迎页"打开 Home 大纲" */
-  onOpenHome: () => void;
+  /** 欢迎页打开主区视图（Workflowy / 插件视图等，统一走视图注册表） */
+  onOpenView: (viewId: string) => void;
   /** 欢迎页"新建白板"（命名回车后） */
   onNewCanvas: (name: string) => void;
   /** 欢迎页"新建手绘" */
@@ -79,7 +77,7 @@ export default function PaneView({
   titleEdge,
   vaultName,
   onNewNote,
-  onOpenHome,
+  onOpenView,
   onNewCanvas,
   onNewScene,
   onSceneSaved,
@@ -89,8 +87,11 @@ export default function PaneView({
   onForward,
 }: Props) {
   const { t } = useSettings();
-  const { workspace } = useDomain();
+  const { workspace, plugins } = useDomain();
+  useRegistryVersion(plugins.ui.views);
   const [zone, setZone] = useState<DropZone | null>(null);
+  /** 各标签的视图重试计数：用户点「重试」时给对应 PluginBoundary 换 key 重挂载 */
+  const [retries, setRetries] = useState<Record<number, number>>({});
   const hostRef = useRef<HTMLDivElement>(null);
 
   const activeTab =
@@ -161,7 +162,7 @@ export default function PaneView({
           <EmptyState
             vaultName={vaultName ?? ""}
             onNewNote={() => onNewNote(pane.id)}
-            onOpenHome={onOpenHome}
+            onOpenView={onOpenView}
             onNewCanvas={onNewCanvas}
             onNewScene={onNewScene}
           />
@@ -171,12 +172,36 @@ export default function PaneView({
            全部原地保留，杜绝"从顶部跳到底部"的重挂闪动（Obsidian 同款叶子保活） */
         pane.tabs.map((tab) => {
           const on = tab.id === activeId;
+          const nav = { canBack, canForward, back: onBack, forward: onForward };
+          if (tab.content.kind === "view") {
+            const viewEntry = plugins.ui.views.get(tab.content.viewId);
+            const closeThis = () => workspace.closeTab(pane.id, tab.id);
+            return (
+              <div key={tab.id} className={`min-h-0 flex-1 ${on ? "" : "hidden"}`}>
+                {viewEntry ? (
+                  /* key 含重试计数：用户点「重试」时整块重挂载（边界与插件组件一起重来） */
+                  <PluginBoundary
+                    key={`${tab.id}:${retries[tab.id] ?? 0}`}
+                    fallback={
+                      <ViewFallback
+                        message={t("pluginUiCrashed")}
+                        onClose={closeThis}
+                        onRetry={() => setRetries((r) => ({ ...r, [tab.id]: (r[tab.id] ?? 0) + 1 }))}
+                      />
+                    }
+                  >
+                    <viewEntry.component active={active && on} nav={nav} />
+                  </PluginBoundary>
+                ) : (
+                  <ViewFallback message={t("viewUnavailable")} onClose={closeThis} />
+                )}
+              </div>
+            );
+          }
+          const filePath = tab.content.path;
           return (
             <div key={tab.id} className={`min-h-0 flex-1 ${on ? "" : "hidden"}`}>
-              {tab.path === HOME_PATH ? (
-                /* Home 大纲视图（固定入口；标签保活与其他视图一致） */
-                <HomeView active={active && on} canBack={canBack} canForward={canForward} onBack={onBack} onForward={onForward} />
-              ) : /\.excalidraw$/i.test(tab.path) ? (
+              {/\.excalidraw$/i.test(filePath) ? (
                 <Suspense
                   fallback={
                     <div className="flex h-full items-center justify-center text-sm text-faint">
@@ -185,13 +210,13 @@ export default function PaneView({
                   }
                 >
                   <ScenePanel
-                    src={tab.path}
+                    src={filePath}
                     active={active && on}
                     onSaved={onSceneSaved}
                     onClose={() => workspace.closeTab(pane.id, tab.id)}
                   />
                 </Suspense>
-              ) : /\.canvas$/i.test(tab.path) ? (
+              ) : /\.canvas$/i.test(filePath) ? (
                 <Suspense
                   fallback={
                     <div className="flex h-full items-center justify-center text-sm text-faint">
@@ -200,12 +225,12 @@ export default function PaneView({
                   }
                 >
                   <CanvasPanel
-                    src={tab.path}
+                    src={filePath}
                     active={active && on}
                     onClose={() => workspace.closeTab(pane.id, tab.id)}
                   />
                 </Suspense>
-              ) : /\.pdf$/i.test(tab.path) ? (
+              ) : /\.pdf$/i.test(filePath) ? (
                 <Suspense
                   fallback={
                     <div className="flex h-full items-center justify-center text-sm text-faint">
@@ -214,18 +239,18 @@ export default function PaneView({
                   }
                 >
                   <PdfViewer
-                    key={tab.path}
-                    src={tab.path}
+                    key={filePath}
+                    src={filePath}
                     active={active && on}
                   />
                 </Suspense>
-              ) : IMG_RE.test(tab.path) ? (
-                <ImagePane src={tab.path} />
+              ) : IMG_RE.test(filePath) ? (
+                <ImagePane src={filePath} />
               ) : (
                 /* key 含路径：文件改名时重建（pathRef 语义），平时切标签不卸载 */
                 <Editor
-                  key={tab.path}
-                  initialPath={tab.path}
+                  key={filePath}
+                  initialPath={filePath}
                   active={active && on}
                   canBack={canBack}
                   canForward={canForward}
@@ -244,6 +269,34 @@ export default function PaneView({
           <div className="pane-drop-hint" style={zoneRect(zone)} />
         </div>
       )}
+    </div>
+  );
+}
+
+/** 视图崩溃或插件停用后的兜底卡片（D2：单个视图出事不能让整个栏死掉） */
+function ViewFallback({
+  message,
+  onClose,
+  onRetry,
+}: {
+  message: string;
+  onClose: () => void;
+  onRetry?: () => void;
+}) {
+  const { t } = useSettings();
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+      <p className="m-0 max-w-md text-sm text-soft">{message}</p>
+      <div className="flex items-center gap-2">
+        {onRetry && (
+          <button className="btn-primary text-xs" onClick={onRetry}>
+            {t("viewRetry")}
+          </button>
+        )}
+        <button className="btn-outline text-xs" onClick={onClose}>
+          {t("closeTab")}
+        </button>
+      </div>
     </div>
   );
 }

@@ -4,9 +4,12 @@
 import { createDomain } from "../../src/kernel/composition";
 import { appContext } from "../../src/kernel/app-context";
 import { HOST_API, type Plugin, type PluginContext } from "../../src/kernel/api";
-import { openInWorkspace } from "../../src/kernel/workspace-open";
+import { openInWorkspace, openViewInWorkspace } from "../../src/kernel/workspace-open";
 import { Registry } from "../../src/kernel/registry";
-import { normalize } from "../../src/domain/preferences";
+import { DEFAULT_HOME_VIEW, normalize } from "../../src/domain/preferences";
+import { parseEntityMarkdown, patchFrontmatter } from "../../src/plugins/task-board/frontmatter";
+import { taskProgress } from "../../src/plugins/task-board/model";
+import yaml from "js-yaml";
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 let passed = 0;
@@ -48,6 +51,20 @@ const b: Plugin = {
   activate(ctx) {
     calls.push("b:activate");
     ctx.ui.registerButton({ id: "x", zone: "sidebar-bottom", title: () => "x", component: () => null });
+    ctx.ui.registerView({
+      id: "board",
+      title: () => "Board",
+      icon: null,
+      singleton: true,
+      navEntry: true,
+      canBeHome: true,
+      order: 10,
+      onReopen: () => calls.push("b:reopen"),
+      component: () => null,
+    });
+    ctx.events.on("noteContentSaved", (e) => {
+      if (e.type === "noteContentSaved") calls.push(`b:saved:${e.path}`);
+    });
     ctx.events.onOwn(["plugin:c:boom"], (e) => calls.push(`b:got-own:${JSON.stringify(e.payload)}`));
   },
   deactivate() {
@@ -119,26 +136,55 @@ try {
 }
 ok(badId2, "入口 id 不合法会抛错");
 
-// ---------- 3. Home 全局唯一 + 打开规则 ----------
-openInWorkspace(domain.workspace, "Home.md");
-openInWorkspace(domain.workspace, "Home.md");
-eq(domain.workspace.active.tabs.length, 1, "Home 开两次只有一个标签");
-openInWorkspace(domain.workspace, "a.md", { newTab: true });
-eq(domain.workspace.active.tabs.length, 2, "newTab 追加标签");
-eq(domain.workspace.activePath, "a.md", "新标签成为活动标签");
-eq(ctxA!.workspace.activePath(), "a.md", "ctx.workspace.activePath 同步");
-openInWorkspace(domain.workspace, "Home.md");
-eq(domain.workspace.activePath, "Home.md", "再开 Home → 激活已有的那个");
-eq(domain.workspace.active.tabs.length, 2, "仍然只有两个标签");
+// ---------- 3. M2 主区视图插槽 / 单例规则 / noteContentSaved ----------
+host.ui.views.add({
+  id: "builtin:home",
+  pluginId: "builtin",
+  title: () => "Workflowy",
+  icon: null,
+  singleton: true,
+  navEntry: true,
+  canBeHome: true,
+  order: 0,
+  onReopen: () => calls.push("home:reopen"),
+  component: () => null,
+});
+eq(host.ui.navViews().map((v) => v.id).join(","), "builtin:home,b:board", "navViews 按 order 稳定排序");
+eq(host.ui.homeCandidates().map((v) => v.id).join(","), "builtin:home,b:board", "homeCandidates 列出全部候选主页");
 
-// ---------- 4. 停用：入口消失、设置持久化、再启用 ----------
+openViewInWorkspace(domain.workspace, host.ui.views, "builtin:home");
+openViewInWorkspace(domain.workspace, host.ui.views, "builtin:home");
+eq(domain.workspace.active.tabs.length, 1, "singleton 视图开两次只有一个标签");
+ok(calls.includes("home:reopen"), "再次打开已开 singleton 视图触发 onReopen");
+eq(domain.workspace.activeViewId, "builtin:home", "activeViewId 指向当前视图");
+eq(domain.workspace.activePath, null, "活动标签是视图时 activePath 为 null");
+
+openInWorkspace(domain.workspace, "a.md", { newTab: true });
+eq(domain.workspace.active.tabs.length, 2, "newTab 追加文件标签");
+eq(domain.workspace.activePath, "a.md", "新文件标签成为活动标签");
+eq(ctxA!.workspace.activePath(), "a.md", "ctx.workspace.activePath 同步");
+ctxA!.workspace.openView("b:board", { newTab: true });
+eq(domain.workspace.activeViewId, "b:board", "ctx.workspace.openView 打开插件主区视图");
+eq(ctxA!.workspace.activeViewId(), "b:board", "ctx.workspace.activeViewId 同步");
+eq(domain.workspace.active.tabs.length, 3, "此时共有 3 个标签");
+ctxA!.workspace.openView("b:board", { newTab: true });
+eq(domain.workspace.active.tabs.length, 3, "插件 singleton 视图再次打开不重复建标签");
+ok(calls.includes("b:reopen"), "插件 singleton 视图再次打开触发 onReopen");
+
+await ctxA!.notes.saveContent("tasks/T-1.md", "---\ntype: task\n---\nbody");
+ok(calls.includes("b:saved:tasks/T-1.md"), "notes.saveContent 广播 noteContentSaved");
+
+// ---------- 4. 停用：入口与打开的主区视图标签消失、设置持久化、再启用 ----------
 await host.setEnabled("b", false);
 eq(host.ui.buttonsIn("sidebar-bottom").length, 0, "b 停用后底栏按钮消失");
+eq(host.ui.views.get("b:board"), undefined, "b 停用后主区视图从注册表移除");
+eq(domain.workspace.findView("b:board"), null, "b 停用后工作台里打开的该视图标签自动关闭");
 eq(state("b").status, "disabled", "b 状态 = disabled");
 eq(appContext.prefs.get().plugins.b?.enabled, false, "开关写进了偏好");
 ok(calls.includes("b:deactivate"), "b 停用前调用了 deactivate");
 await host.setEnabled("b", true);
 eq(host.ui.buttonsIn("sidebar-bottom").length, 1, "b 重新启用后按钮回来");
+ok(!!host.ui.views.get("b:board"), "b 重新启用后主区视图回来");
 eq(state("b").status, "active", "b 状态 = active");
 eq(appContext.prefs.get().plugins.b?.enabled, true, "开关写回 true");
 
@@ -209,7 +255,98 @@ const norm = normalize({
 eq(Object.keys(norm.plugins).join(","), "ok", "非法插件 id 被丢弃");
 eq(JSON.stringify(norm.plugins.ok), '{"a":1,"s":"x","l":[1,{"q":true}],"nil":null}', "只留能往返 JSON 的值");
 eq(Object.keys(normalize({}).plugins).length, 0, "没有插件配置时是空表");
+eq(normalize({}).homeView, DEFAULT_HOME_VIEW, "默认主页缺省为 builtin:home");
+eq(normalize({ homeView: "" }).homeView, "", "空白欢迎页允许为空串");
+eq(normalize({ homeView: "task-board:main" }).homeView, "task-board:main", "合法插件视图 id 可存为默认主页");
+eq(normalize({ homeView: "../bad" }).homeView, DEFAULT_HOME_VIEW, "非法 homeView 回退默认");
+
+// ---------- 9. 任务看板无损 frontmatter 写回与进度投影 ----------
+const bodyKeep = "\r\n# 蓝牙配网重试\r\n\r\n- 手写记录：不要动这里的 [[双链]] 与 `代码`！\r\n";
+const sampleMd = `---\r\ntype: task\r\nid: BLE-001\r\ntitle: 重试文案\r\nproject: BLE\r\nrequirement: REQ-001\r\nphase: in_progress\r\npriority: high\r\nmirror:\r\n  status: Jira In Progress\r\n---\r\n${bodyKeep}`;
+const patched = patchFrontmatter(sampleMd, { phase: "to_test", updated: "2026-12-08" });
+ok(patched.endsWith(bodyKeep), "patchFrontmatter 逐字节保留原始正文与 CRLF");
+const parsed = parseEntityMarkdown("tasks/BLE-001.md", patched);
+ok(parsed?.kind === "task", "解析出 task 实体");
+if (parsed?.kind === "task") {
+  eq(parsed.phase, "to_test", "phase 已更新");
+  eq(parsed.mirrorStatus, "Jira In Progress", "保留原有未知/mirror 字段");
+  eq(parsed.project, "BLE", "保留 project 指针");
+  eq(parsed.requirement, "REQ-001", "保留 requirement 指针");
+  const prog = taskProgress([
+    parsed,
+    { ...parsed, path: "tasks/2.md", id: "BLE-002", phase: "done" },
+    { ...parsed, path: "tasks/3.md", id: "BLE-003", phase: "canceled" },
+  ]);
+  eq(prog.total, 2, "进度分母剔除 canceled");
+  eq(prog.done, 1, "进度分子统计 completed 大类");
+  eq(prog.active, 1, "started 大类计入活跃数");
+}
+
+// 逐行外科手术：除被点名的键以外，frontmatter 与正文逐字节不变
+const fm = [
+  "---",
+  "# 顶部注释：必须保留",
+  "type: task",
+  "created: 2026-12-07",
+  "title: '单引号标题'",
+  "phase: in_progress",
+  "owner:",
+  "  name: 张三",
+  "  roles:",
+  "    - dev",
+  "",
+  "  note: 块里的空行后续行",
+  "tags: [a, b]",
+  "updated: 2026-12-07",
+  "---",
+  "",
+  "正文 # 不是注释",
+  "---",
+  "分割线后的正文",
+];
+const hand = fm.join("\r\n") + "\r\n";
+const expected = fm.map((l) =>
+  l === "phase: in_progress"
+    ? "phase: to_test"
+    : l === "updated: 2026-12-07"
+      ? 'updated: "2026-12-08"\r\nblocked: "等测试板: 到位"'
+      : l
+).join("\r\n") + "\r\n";
+eq(
+  patchFrontmatter(hand, { phase: "to_test", updated: "2026-12-08", blocked: "等测试板: 到位" }),
+  expected,
+  "写回只改被点名的键：注释、不带引号的日期、引号风格、嵌套键、列表、空行、CRLF 全部逐字节保留"
+);
+const deleted = patchFrontmatter(hand, { owner: "李四", updated: undefined });
+ok(!deleted.includes("张三") && !deleted.includes("roles:") && deleted.includes("owner: 李四"), "嵌套键被改写成标量时整段替换");
+ok(!deleted.includes("updated:") && deleted.includes("tags: [a, b]"), "undefined 值删除该键，邻近键不受影响");
+const nested = patchFrontmatter(hand, {
+  contexts: [
+    { kind: "note", target: "[[蓝牙配网架构]]", purpose: "改前必读" },
+    { kind: "link", title: "飞书文档", url: "https://x.example.com/doc" },
+  ],
+});
+const nestedData = (() => {
+  const r = nested.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  return r ? (yaml.load(r[1]) as Record<string, unknown>) : null;
+})();
+ok(
+  JSON.stringify(nestedData?.contexts) ===
+    JSON.stringify([
+      { kind: "note", target: "[[蓝牙配网架构]]", purpose: "改前必读" },
+      { kind: "link", title: "飞书文档", url: "https://x.example.com/doc" },
+    ]),
+  "数组字段以块风格写回且可被 YAML 重新解析"
+);
+ok(nested.endsWith("正文 # 不是注释\r\n---\r\n分割线后的正文\r\n"), "数组写回后正文逐字节不变");
+const noFm = patchFrontmatter("# 没有头部的笔记\r\n\r\n正文\r\n", { type: "task", phase: "todo" });
+ok(
+  noFm === '---\r\ntype: task\r\nphase: todo\r\n---\r\n\r\n# 没有头部的笔记\r\n\r\n正文\r\n',
+  "没有 frontmatter 的文件在顶部补一块"
+);
+const bom = patchFrontmatter("\uFEFF---\nid: x\n---\n\n正文\n", { phase: "done" });
+ok(bom.startsWith("\uFEFF---\nid: x\nphase: done\n---\n\n正文\n"), "BOM 与 LF 文件原样保留");
 
 console.error = noisy.error;
 console.warn = noisy.warn;
-console.log(`✓ 内核冒烟测试通过：${passed} 条断言（宿主生命周期 / 桥接层 / 注册表 / 插件配置校验）`);
+console.log(`✓ 内核冒烟测试通过：${passed} 条断言（宿主生命周期 / M2 视图插槽 / 桥接层 / 注册表 / 无损 frontmatter）`);

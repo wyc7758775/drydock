@@ -7,9 +7,28 @@
 
 import type { EventBus } from "./events";
 
+export type TabContent =
+  | { kind: "file"; path: string }
+  | { kind: "view"; viewId: string };
+
 export interface Tab {
   id: number;
-  path: string; // 笔记（.md）或画板（.excalidraw）
+  content: TabContent;
+}
+
+export function sameTabContent(a: TabContent, b: TabContent): boolean {
+  if (a.kind !== b.kind) return false;
+  return a.kind === "file"
+    ? a.path === (b as { kind: "file"; path: string }).path
+    : a.viewId === (b as { kind: "view"; viewId: string }).viewId;
+}
+
+export function tabFilePath(tab: Tab | undefined | null): string | null {
+  return tab?.content.kind === "file" ? tab.content.path : null;
+}
+
+export function tabViewId(tab: Tab | undefined | null): string | null {
+  return tab?.content.kind === "view" ? tab.content.viewId : null;
 }
 
 export interface Pane {
@@ -78,8 +97,14 @@ export class Workspace {
   get active(): Pane {
     return this.panes.get(this.activePaneId) ?? this.firstPane();
   }
+  get activeContent(): TabContent | null {
+    return this.tabOf(this.active)?.content ?? null;
+  }
   get activePath(): string | null {
-    return this.tabOf(this.active)?.path ?? null;
+    return tabFilePath(this.tabOf(this.active));
+  }
+  get activeViewId(): string | null {
+    return tabViewId(this.tabOf(this.active));
   }
   /** 树顺序的所有栏 */
   get paneList(): Pane[] {
@@ -114,25 +139,47 @@ export class Workspace {
   // ---- 打开 ----
 
   /** replace = 活动栏当前标签换内容（空栏则新开标签）；
-   *  newTab = 活动栏追加标签并激活（已有同路径标签则只激活它）；
+   *  newTab = 活动栏追加标签并激活（已有同内容标签则只激活它）；
    *  newPane = 在活动栏右侧拆分新栏打开。 */
   open(path: string, mode: OpenMode = "replace") {
-    if (mode === "newPane") {
-      const paneId = this.splitPane(this.activePaneId, "right");
-      this.openInPane(paneId, path, "newTab");
-      return;
-    }
-    this.openInPane(this.activePaneId, path, mode);
+    this.openContent({ kind: "file", path }, mode);
   }
 
-  /** 在指定栏打开（不经过活动栏判断）：newTab = 该栏末尾追加标签并激活
-   *  （已有同路径标签则只激活它）；replace = 替换该栏当前标签（空栏则新开）。
-   *  目标栏成为活动栏。 */
+  /** 在工作台打开一个已注册视图标签（插件视图或内置视图） */
+  openView(viewId: string, mode: OpenMode = "replace") {
+    this.openContent({ kind: "view", viewId }, mode);
+  }
+
+  openContent(content: TabContent, mode: OpenMode = "replace") {
+    if (mode === "newPane") {
+      const paneId = this.splitPane(this.activePaneId, "right");
+      this.openContentInPane(paneId, content, "newTab");
+      return;
+    }
+    this.openContentInPane(this.activePaneId, content, mode);
+  }
+
+  /** 查找某个视图是否已在任意栏打开（供全局唯一 singleton 视图复用标签） */
+  findView(viewId: string): { paneId: number; tabId: number } | null {
+    for (const pane of this.paneList) {
+      const hit = pane.tabs.find((t) => t.content.kind === "view" && t.content.viewId === viewId);
+      if (hit) return { paneId: pane.id, tabId: hit.id };
+    }
+    return null;
+  }
+
+  /** 在指定栏打开文件（不经过活动栏判断） */
   openInPane(paneId: number, path: string, mode: "replace" | "newTab") {
+    this.openContentInPane(paneId, { kind: "file", path }, mode);
+  }
+
+  /** 在指定栏打开内容：newTab = 该栏末尾追加标签并激活（已有同内容标签则只激活它）；
+   *  replace = 替换该栏当前标签（空栏则新开）。目标栏成为活动栏。 */
+  openContentInPane(paneId: number, content: TabContent, mode: "replace" | "newTab") {
     const pane = this.panes.get(paneId);
     if (!pane) return;
     if (mode === "newTab") {
-      const exist = pane.tabs.find((t) => t.path === path);
+      const exist = pane.tabs.find((t) => sameTabContent(t.content, content));
       if (exist) {
         if (pane.activeTabId === exist.id && this.activePaneId === paneId) return; // 无变化
         pane.activeTabId = exist.id;
@@ -140,7 +187,7 @@ export class Workspace {
         this.bump();
         return;
       }
-      const tab: Tab = { id: this.nextTabId++, path };
+      const tab: Tab = { id: this.nextTabId++, content };
       pane.tabs.push(tab);
       pane.activeTabId = tab.id;
       this.activePaneId = paneId;
@@ -149,15 +196,15 @@ export class Workspace {
     }
     const cur = this.tabOf(pane);
     if (!cur) {
-      const tab: Tab = { id: this.nextTabId++, path };
+      const tab: Tab = { id: this.nextTabId++, content };
       pane.tabs.push(tab);
       pane.activeTabId = tab.id;
       this.activePaneId = paneId;
       this.bump();
       return;
     }
-    if (cur.path === path) return;
-    cur.path = path;
+    if (sameTabContent(cur.content, content)) return;
+    cur.content = content;
     this.activePaneId = paneId;
     this.bump();
   }
@@ -323,17 +370,26 @@ export class Workspace {
     this.bump();
   }
 
-  // ---- 路径联动 ----
+  // ---- 路径 / 视图联动 ----
 
   /** 笔记/画板被删除：持有它的标签关闭（相邻标签顶上），被清空的栏一并移除 */
   clearPath(path: string) {
+    this.clearWhere((t) => t.content.kind === "file" && t.content.path === path);
+  }
+
+  /** 视图注销（如插件停用）：持有该视图的标签关闭，空栏自动收敛 */
+  clearView(viewId: string) {
+    this.clearWhere((t) => t.content.kind === "view" && t.content.viewId === viewId);
+  }
+
+  private clearWhere(match: (t: Tab) => boolean) {
     let changed = false;
     for (const pane of this.panes.values()) {
       let gone = false;
-      const idx = pane.tabs.findIndex((t) => t.path === path);
+      const idx = pane.tabs.findIndex(match);
       if (idx < 0) continue;
       pane.tabs = pane.tabs.filter((t) => {
-        if (t.path !== path) return true;
+        if (!match(t)) return true;
         if (t.id === pane.activeTabId) gone = true;
         return false;
       });
@@ -358,13 +414,13 @@ export class Workspace {
     }
   }
 
-  /** 笔记/画板重命名或移动：所有标签的路径跟随 */
+  /** 笔记/画板重命名或移动：所有文件标签的路径跟随 */
   relocate(from: string, to: string) {
     let changed = false;
     for (const pane of this.panes.values()) {
       for (const tab of pane.tabs) {
-        if (tab.path === from) {
-          tab.path = to;
+        if (tab.content.kind === "file" && tab.content.path === from) {
+          tab.content = { kind: "file", path: to };
           changed = true;
         }
       }

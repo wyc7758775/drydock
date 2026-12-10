@@ -1,10 +1,11 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { backend } from "./backend";
-import { useSettings } from "./i18n";
+import { preferences, useSettings } from "./i18n";
 import {
   createDomain,
   DomainProvider,
   openInWorkspace,
+  openViewInWorkspace,
   useDomain,
   useWorkspaceVersion,
   type Domain,
@@ -14,13 +15,13 @@ import { builtinPlugins } from "./plugins";
 import { VaultRegistry, type VaultRef } from "./domain/vault";
 import { VaultService } from "./application/vault-service";
 import { setMainWindowSize, trackMainWindowSize } from "./backend/window-size";
-import type { LayoutNode } from "./domain/workspace";
-import { topRightPaneId } from "./domain/workspace";
+import { sameTabContent, topRightPaneId, type LayoutNode, type TabContent } from "./domain/workspace";
 import Sidebar, { FOCUS_SEARCH_EVENT } from "./components/Sidebar";
 import PaneView from "./components/PaneView";
 import DropImport from "./components/DropImport";
 import SettingsModal from "./components/SettingsModal";
 import VaultSwitcher from "./components/VaultSwitcher";
+import { BUILTIN_HOME_VIEW_ID, registerBuiltinViews } from "./components/registerBuiltinViews";
 import { OPEN_NOTE_EVENT } from "./components/WikiLink";
 import { EDIT_SCENE_EVENT, emitEditScene } from "./components/ExcalidrawBlock";
 import { DrydockMark, I } from "./components/icons";
@@ -29,7 +30,7 @@ import { OPEN_HOME_EVENT, NAV_BACK_EVENT, NAV_FORWARD_EVENT } from "./outline/ho
 
 /** 一次"打开的仓库"会话：领域容器 + 仓库引用。切换仓库 = 整个 session 换新 */
 interface NavSnapshot {
-  path: string;
+  content: TabContent;
   paneId: number;
   tabId: number | null;
 }
@@ -40,6 +41,12 @@ interface NavHistory {
 interface VaultSession {
   domain: Domain;
   vault: VaultRef;
+}
+
+function createSessionDomain(): Domain {
+  const domain = createDomain({ plugins: builtinPlugins });
+  registerBuiltinViews(domain);
+  return domain;
 }
 
 export default function App() {
@@ -63,7 +70,7 @@ export default function App() {
         if (last) {
           const ref = await service.open(last.path);
           if (!alive) return;
-          const next = { domain: createDomain({ plugins: builtinPlugins }), vault: ref };
+          const next = { domain: createSessionDomain(), vault: ref };
           sessionRef.current = next;
           setSession(next);
           void setMainWindowSize(); // 冷启动直接进工作区：也要按记忆尺寸恢复
@@ -84,7 +91,7 @@ export default function App() {
   const openVault = useCallback(
     async (path: string) => {
       const ref = await service.open(path);
-      const next = { domain: createDomain({ plugins: builtinPlugins }), vault: ref };
+      const next = { domain: createSessionDomain(), vault: ref };
       sessionRef.current?.domain.dispose();
       sessionRef.current = next;
       setSession(next);
@@ -135,7 +142,7 @@ function VaultApp({
   onManageVaults: () => void;
 }) {
   const { t } = useSettings();
-  const { workspace, bus, directory, notes: noteService, outline } = useDomain();
+  const { workspace, bus, directory, notes: noteService, outline, plugins } = useDomain();
   useWorkspaceVersion(); // 分栏/标签布局变化触发重渲染（版本号在下方"最后一篇"记忆 effect 里另取）
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tree, setTree] = useState<import("./backend").TreeNode[]>([]);
@@ -161,17 +168,21 @@ function VaultApp({
   const historyRef = useRef<NavHistory>({ stack: [], index: -1 });
   const navApplyingRef = useRef(false);
 
-  // 打开笔记/画板：单击替换活动栏当前标签，Ctrl+点击当前栏新标签，Ctrl+Shift+点击在右侧拆新栏。
-  // 规则只有一份（内核 openInWorkspace）：Home 全局唯一等约束与插件的 ctx.workspace.openTab 共用
+  // 打开笔记/画板与主区视图：统一走内核入口（与插件 ctx.workspace 共用同一份规则）
   const openNote = useCallback(
     (path: string, opts?: OpenOptions) => openInWorkspace(workspace, path, opts),
     [workspace]
   );
+  const openView = useCallback(
+    (viewId: string, opts?: OpenOptions) =>
+      openViewInWorkspace(workspace, plugins.ui.views, viewId, opts),
+    [workspace, plugins]
+  );
 
   const captureNav = useCallback((): NavSnapshot | null => {
-    const path = workspace.activePath;
-    if (!path) return null;
-    return { path, paneId: workspace.active.id, tabId: workspace.active.activeTabId ?? null };
+    const content = workspace.activeContent;
+    if (!content) return null;
+    return { content, paneId: workspace.active.id, tabId: workspace.active.activeTabId ?? null };
   }, [workspace]);
 
   const commitHistory = useCallback((next: NavHistory) => {
@@ -184,7 +195,12 @@ function VaultApp({
       if (navApplyingRef.current) return;
       const h = historyRef.current;
       const top = h.stack[h.index];
-      if (top && top.path === snap.path && top.paneId === snap.paneId && top.tabId === snap.tabId) {
+      if (
+        top &&
+        sameTabContent(top.content, snap.content) &&
+        top.paneId === snap.paneId &&
+        top.tabId === snap.tabId
+      ) {
         return; // 尺寸/焦点等变化不产生新步骤
       }
       if (h.stack.length === 0) {
@@ -203,35 +219,39 @@ function VaultApp({
       try {
         const pane = workspace.paneOf(snap.paneId);
         if (pane) {
-          const exact = pane.tabs.find((t) => t.id === snap.tabId && t.path === snap.path);
-          const byPath = pane.tabs.find((t) => t.path === snap.path);
+          const exact = pane.tabs.find(
+            (t) => t.id === snap.tabId && sameTabContent(t.content, snap.content)
+          );
+          const byContent = pane.tabs.find((t) => sameTabContent(t.content, snap.content));
           workspace.focus(snap.paneId);
           if (exact) workspace.activateTab(snap.paneId, exact.id);
-          else if (byPath) workspace.activateTab(snap.paneId, byPath.id);
+          else if (byContent) workspace.activateTab(snap.paneId, byContent.id);
           else {
-            // 原标签还在但路径已被替换：先切回原标签，再在它上面恢复路径
+            // 原标签还在但内容已被替换：先切回原标签，再在它上面恢复内容
             const original = pane.tabs.find((t) => t.id === snap.tabId);
             if (original) workspace.activateTab(snap.paneId, original.id);
-            workspace.open(snap.path);
+            workspace.openContent(snap.content);
           }
         } else {
           const hit = workspace.paneList
             .flatMap((p) => p.tabs.map((tab) => ({ pane: p, tab })))
-            .find((x) => x.tab.path === snap.path);
+            .find((x) => sameTabContent(x.tab.content, snap.content));
           if (hit) workspace.activateTab(hit.pane.id, hit.tab.id);
-          else workspace.open(snap.path);
+          else workspace.openContent(snap.content);
         }
       } finally {
         navApplyingRef.current = false;
       }
-      // 恢复后校准实际 tab（目标标签已关/路径已被替换时可能是新标签）
+      // 恢复后校准实际 tab（目标标签已关/内容已被替换时可能是新标签）
       const actual = captureNav();
       if (actual) {
         const cur = historyRef.current;
         const top = cur.stack[cur.index];
         if (
           top &&
-          (top.path !== actual.path || top.paneId !== actual.paneId || top.tabId !== actual.tabId)
+          (!sameTabContent(top.content, actual.content) ||
+            top.paneId !== actual.paneId ||
+            top.tabId !== actual.tabId)
         ) {
           const stack = [...cur.stack];
           stack[cur.index] = actual;
@@ -312,8 +332,8 @@ function VaultApp({
     walk(next);
     for (const pane of workspace.paneList) {
       for (const tab of [...pane.tabs]) {
-        if (tab.path !== HOME_PATH && !valid.has(tab.path)) {
-          workspace.clearPath(tab.path);
+        if (tab.content.kind === "file" && tab.content.path !== HOME_PATH && !valid.has(tab.content.path)) {
+          workspace.clearPath(tab.content.path);
         }
       }
     }
@@ -354,31 +374,46 @@ function VaultApp({
   }, [syncExternalChanges]);
 
   // 领域装配：名录初始化；文件树/分栏跟随领域事件自动更新。
-  // 固定入口：大纲索引装载 + 空工作台启动落地——优先恢复上次关闭前打开的最后一篇笔记
-  // （按仓库记忆；文件已删/改名则回退到 Workflowy 大纲）。
+  // 启动落地：优先恢复上次关闭前打开的标签（文件或视图）；否则按偏好的默认主页打开，
+  // 所选主页插件停用或选了空白页则自动留在欢迎页兜底。
   const lastNoteKey = `drydock.lastNote.${vault.id}`;
   useEffect(() => {
     void directory.init(() => backend.tree()); // 领域层不读盘：读树函数由这里注入
     void outline.init().then(async () => {
-      if (workspace.activePath) return;
+      if (workspace.activeContent) return;
       const last = localStorage.getItem(lastNoteKey);
       if (last) {
-        try {
-          await backend.readNote(last); // 校验还在（防删除/重命名后复活）
-          workspace.open(last);
-          return;
-        } catch {
-          /* 不在了：走默认入口 */
+        if (last.startsWith("view:")) {
+          const viewId = last.slice(5);
+          if (plugins.ui.views.get(viewId)) {
+            openView(viewId);
+            return;
+          }
+        } else if (last === HOME_PATH) {
+          if (plugins.ui.views.get(BUILTIN_HOME_VIEW_ID)) {
+            openView(BUILTIN_HOME_VIEW_ID);
+            return;
+          }
+        } else {
+          try {
+            await backend.readNote(last); // 校验还在（防删除/重命名后复活）
+            workspace.open(last);
+            return;
+          } catch {
+            /* 不在了：走默认主页 */
+          }
         }
       }
-      workspace.open(HOME_PATH);
+      const hv = preferences.get().homeView;
+      if (hv && plugins.ui.views.get(hv)) openView(hv);
     });
-  }, [directory, outline, workspace, lastNoteKey]);
+  }, [directory, outline, workspace, plugins, openView, lastNoteKey]);
   // "最后一篇"记忆：活动标签变化即记录（全部标签关闭的空档保留上一个值）
   const wv = useWorkspaceVersion();
   useEffect(() => {
-    const cur = workspace.activePath;
-    if (cur) localStorage.setItem(lastNoteKey, cur);
+    const cur = workspace.activeContent;
+    if (!cur) return;
+    localStorage.setItem(lastNoteKey, cur.kind === "view" ? `view:${cur.viewId}` : cur.path);
   }, [workspace, lastNoteKey, wv]);
   useEffect(() => {
     const off = bus.on(
@@ -401,7 +436,11 @@ function VaultApp({
           const h = historyRef.current;
           commitHistory({
             ...h,
-            stack: h.stack.map((s) => (s.path === e.from ? { ...s, path: e.to } : s)),
+            stack: h.stack.map((s) =>
+              s.content.kind === "file" && s.content.path === e.from
+                ? { ...s, content: { kind: "file", path: e.to } }
+                : s
+            ),
           });
         } else if (e.type === "assetMoved") {
           workspace.relocate(e.from, e.to); // 白板/手绘重命名或移动：标签路径跟随（面板按新 src 重载）
@@ -514,22 +553,22 @@ function VaultApp({
         window.dispatchEvent(new CustomEvent(FOCUS_SEARCH_EVENT));
       } else if (k === "h" && e.shiftKey) {
         e.preventDefault();
-        openNote(HOME_PATH, { newTab: true });
+        openView(BUILTIN_HOME_VIEW_ID, { newTab: true });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openNote, t]);
+  }, [openNote, openView, t]);
 
   // 打开 Home 请求（侧栏按钮之外的调用方：双链锚点/嵌入卡片/搜索行）
   useEffect(() => {
     const onOpenHome = (e: Event) => {
       const d = (e as CustomEvent<{ newTab?: boolean; newPane?: boolean }>).detail;
-      openNote(HOME_PATH, { newTab: d?.newTab, newPane: d?.newPane });
+      openView(BUILTIN_HOME_VIEW_ID, { newTab: d?.newTab, newPane: d?.newPane });
     };
     window.addEventListener(OPEN_HOME_EVENT, onOpenHome);
     return () => window.removeEventListener(OPEN_HOME_EVENT, onOpenHome);
-  }, [openNote]);
+  }, [openView]);
 
   // 侧栏收起时请求搜索：先展开再聚焦（Sidebar 自己监听同一事件切搜索页）
   useEffect(() => {
@@ -561,7 +600,7 @@ function VaultApp({
             const path = await noteService.create(t("untitledNote"), folder ?? "");
             if (path) workspace.openInPane(paneId, path, "newTab");
           }}
-          onOpenHome={() => openNote(HOME_PATH)}
+          onOpenView={(viewId) => openView(viewId)}
           onNewCanvas={async (name) => {
             const path = await noteService.createCanvas("", name);
             if (path) openNote(path, { newTab: true });
@@ -641,8 +680,10 @@ function VaultApp({
           <Sidebar
             tree={tree}
             currentPath={workspace.activePath}
+            activeViewId={workspace.activeViewId}
             width={sideWidth}
             onOpenNote={(path, opts) => openNote(path, opts)}
+            onOpenView={(viewId, opts) => openView(viewId, opts)}
             vaultService={vaultService}
             currentVault={vault}
             onSwitchVault={onOpenVault}

@@ -65,6 +65,8 @@ export interface PreferencesConfig {
   /** 当前选用的主题方案 id（内置预设或自定义）；null = 内置主题 */
   themeId: string | null;
   customThemes: CustomTheme[];
+  /** 启动默认主页视图 id："" = 空白欢迎页，"builtin:home" = Workflowy，或插件视图 "<pluginId>:<viewId>" */
+  homeView: string;
   /** 插件配置：plugins.<插件 id>.<键>。领域不认识任何插件，只负责整体保存与校验 */
   plugins: PluginSettings;
 }
@@ -73,6 +75,7 @@ export interface PreferencesConfig {
 export type PluginSettings = Record<string, Record<string, unknown>>;
 
 export const DEFAULT_ACCENT: AccentColors = { light: "#b45309", dark: "#d97706" };
+export const DEFAULT_HOME_VIEW = "builtin:home";
 
 export const DEFAULTS: PreferencesConfig = {
   version: 1,
@@ -88,6 +91,7 @@ export const DEFAULTS: PreferencesConfig = {
   caretAnimate: true,
   themeId: null,
   customThemes: [],
+  homeView: DEFAULT_HOME_VIEW,
   plugins: {},
 };
 
@@ -187,6 +191,14 @@ function normCaretColor(v: unknown): string {
   return DEFAULTS.caretColor;
 }
 
+const HOME_VIEW_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+function normHomeView(v: unknown): string {
+  if (v === "") return "";
+  if (typeof v === "string" && HOME_VIEW_RE.test(v)) return v;
+  return DEFAULT_HOME_VIEW;
+}
+
 /** 归一化 + 钳制：非法字段回退默认（外部数据进领域的唯一入口） */
 export function normalize(input: Partial<PreferencesConfig>): PreferencesConfig {
   // 自定义主题列表：去重（先到先得）、逐项校验；
@@ -227,6 +239,7 @@ export function normalize(input: Partial<PreferencesConfig>): PreferencesConfig 
     caretAnimate: input.caretAnimate !== false,
     themeId,
     customThemes,
+    homeView: normHomeView(input.homeView),
     plugins: normPluginSettings(input.plugins),
   };
 }

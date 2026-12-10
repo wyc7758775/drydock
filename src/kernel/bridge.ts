@@ -19,7 +19,7 @@ import {
 } from "./api";
 import type { ActivationScope, HostBackend } from "./plugin-host";
 import type { UiRegistries } from "./registries";
-import { openInWorkspace } from "./workspace-open";
+import { openInWorkspace, openViewInWorkspace } from "./workspace-open";
 
 export interface BridgeServices {
   bus: EventBus;
@@ -175,7 +175,12 @@ export class PluginBridge implements HostBackend {
       },
       workspace: {
         openTab: (path, opts) => openInWorkspace(s.workspace, path, opts),
+        openView: (viewId, opts) => {
+          const full = viewId.includes(":") ? viewId : `${id}:${viewId}`;
+          openViewInWorkspace(s.workspace, this.ui.views, full, opts);
+        },
         activePath: () => s.workspace.activePath,
+        activeViewId: () => s.workspace.activeViewId,
         subscribe: (fn) => scope.track(s.workspace.subscribe(fn)),
       },
       settings,
@@ -190,6 +195,15 @@ export class PluginBridge implements HostBackend {
             throw new Error(`[kernel] 插件 ${id} 的常驻按钮 ${c.id} 落点不合法：${String(c.zone)}`);
           }
           return scope.track(this.ui.buttons.add({ ...c, id: key, pluginId: id }));
+        },
+        registerView: (c) => {
+          const key = keyOf(id, "视图", c);
+          const off = this.ui.views.add({ ...c, id: key, pluginId: id });
+          return scope.track(() => {
+            off();
+            // 仅当确实移除了当前条目（不是被同 id 新登记顶替）时才关闭其标签
+            if (!this.ui.views.get(key)) s.workspace.clearView(key);
+          });
         },
       },
       i18n,

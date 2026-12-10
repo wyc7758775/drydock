@@ -13,8 +13,8 @@ import {
   useOutlineVersion,
   useRegistryVersion,
 } from "../kernel";
-import { HOME_PATH, type OutlineSearchRow } from "../outline/store";
-import { RESET_HOME_EVENT, requestOpenHome, requestZoomHome } from "../outline/home-bus";
+import { type OutlineSearchRow } from "../outline/store";
+import { requestOpenHome, requestZoomHome } from "../outline/home-bus";
 import { NODE_MIME } from "./home/outlineKit";
 import { I, Icon } from "./icons";
 import { startUpdate, updatePercent, useUpdates } from "../updater/store";
@@ -78,8 +78,10 @@ function folderPathsOf(items: TreeNode[], out: Set<string> = new Set()): Set<str
 interface Props {
   tree: TreeNode[];
   currentPath: string | null;
+  activeViewId: string | null;
   width: number;
   onOpenNote: (path: string, opts?: { newTab?: boolean; newPane?: boolean }) => void;
+  onOpenView: (viewId: string, opts?: { newTab?: boolean; newPane?: boolean }) => void;
   /** 仓库切换（应用级服务与当前引用，左下角菜单用） */
   vaultService: VaultService;
   currentVault: VaultRef;
@@ -118,9 +120,11 @@ export default function Sidebar(props: Props) {
   const { t } = useSettings();
   const { notes: noteService, assets: assetService, files: fileService, bus, outline, plugins } = useDomain();
   const outlineVersion = useOutlineVersion(); // Home 大纲变化刷新节点搜索
-  // 插件入口（侧栏页签 / 底栏常驻按钮）从内核注册表渲染：插件启停即登记或释放，这里跟着重渲染
+  // 插件入口（主区视图导航 / 侧栏页签 / 底栏常驻按钮）从内核注册表渲染：插件启停即登记或释放
+  useRegistryVersion(plugins.ui.views);
   useRegistryVersion(plugins.ui.sidebarTabs);
   useRegistryVersion(plugins.ui.buttons);
+  const navViews = plugins.ui.navViews();
   const pluginTabs = plugins.ui.sidebarTabs.all();
   const bottomButtons = plugins.ui.buttonsIn("sidebar-bottom");
   const [tab, setTab] = useState<string>("files");
@@ -326,18 +330,23 @@ export default function Sidebar(props: Props) {
 
   return (
     <aside className="sidebar" style={{ width }}>
-      {/* 顶部：Home 固定入口 + 文件 / 搜索 双 Tab（Obsidian 式图标条，悬停有提示气泡） */}
+      {/* 顶部：主区视图入口（Workflowy / 插件视图，均来自内核 views 注册表）+ 文件 / 搜索 / 插件侧栏页签 */}
       <div className="side-tabs">
-        <button
-          className={`side-tab side-tab-home ${currentPath === HOME_PATH ? "active" : ""}`}
-          data-tip={t("homeOpenEntry")}
-          onClick={() => {
-            onOpenNote(HOME_PATH, { newTab: true });
-            window.dispatchEvent(new CustomEvent(RESET_HOME_EVENT));
-          }}
-        >
-          {I.home}
-        </button>
+        {navViews.map((v) => (
+          <button
+            key={v.id}
+            className={`side-tab side-tab-home ${props.activeViewId === v.id ? "active" : ""}`}
+            data-tip={safeText(v.tooltip ?? v.title, v.id)}
+            onClick={(e) =>
+              props.onOpenView(v.id, {
+                newTab: true,
+                newPane: (e.ctrlKey || e.metaKey) && e.shiftKey,
+              })
+            }
+          >
+            <PluginIcon>{v.icon}</PluginIcon>
+          </button>
+        ))}
         <button
           className={`side-tab ${view === "files" ? "active" : ""}`}
           data-tip={t("tabFiles")}

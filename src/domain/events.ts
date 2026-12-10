@@ -49,6 +49,11 @@ export interface NoteTrashed {
   type: "noteTrashed";
   path: string;
 }
+/** 笔记正文（含 frontmatter）已落盘：载荷只放路径，供看板 / 反向链接 / 同步等投影按需重读 */
+export interface NoteContentSaved {
+  type: "noteContentSaved";
+  path: string;
+}
 export interface NotePublished {
   type: "notePublished";
   path: string;
@@ -95,6 +100,7 @@ export type DomainEvent =
   | FolderRenamed
   | FolderTrashed
   | NoteTrashed
+  | NoteContentSaved
   | NotePublished
   | SaveRequested
   | PaneOpened

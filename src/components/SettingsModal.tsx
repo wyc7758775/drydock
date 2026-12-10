@@ -261,7 +261,15 @@ function AppearancePanel() {
     setUiFontSize,
     editorFontSize,
     setEditorFontSize,
+    homeView,
+    setHomeView,
   } = useSettings();
+  const { plugins } = useDomain();
+  useRegistryVersion(plugins.ui.views);
+  const homeOptions = [
+    ...plugins.ui.homeCandidates().map((v) => ({ value: v.id, label: safeText(v.title, v.id) })),
+    { value: "", label: t("homeViewWelcome") },
+  ];
 
   const changeAccent = (key: keyof AccentColors, value: string) => {
     setAccent({ ...accent, [key]: value });
@@ -279,6 +287,12 @@ function AppearancePanel() {
             { value: "en", label: "English" },
           ]}
         />
+      </section>
+
+      <section className="settings-section">
+        <h3>{t("settingsHomeView")}</h3>
+        <p className="settings-hint">{t("settingsHomeViewHint")}</p>
+        <Segment<string> value={homeView} onChange={setHomeView} options={homeOptions} />
       </section>
 
       <section className="settings-section">

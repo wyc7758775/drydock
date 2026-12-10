@@ -434,6 +434,11 @@ const zh: Record<string, string> = {
   pluginStatusError: "出错",
   pluginHostApi: "契约版本",
   pluginUiCrashed: "插件界面出错了（其余功能不受影响）",
+  settingsHomeView: "启动默认主页",
+  settingsHomeViewHint: "打开仓库且没有上次阅读记录时自动打开；所选插件停用时回退欢迎页",
+  homeViewWelcome: "空白欢迎页",
+  viewUnavailable: "该视图当前不可用（对应插件可能已停用或未注册）",
+  viewRetry: "重试",
   caretPreview: "光标预览",
   caretPreviewText: "自定义光标，粗细长短随你",
   settingsAccentHint: "分别用于亮色 / 暗色模式",
@@ -869,6 +874,11 @@ const en: Record<string, string> = {
   pluginStatusError: "Error",
   pluginHostApi: "Host API",
   pluginUiCrashed: "This plugin's UI crashed (the rest of the app is unaffected)",
+  settingsHomeView: "Default home page",
+  settingsHomeViewHint: "Opened when a vault starts without a recent tab; falls back to the welcome screen if disabled",
+  homeViewWelcome: "Welcome screen",
+  viewUnavailable: "This view is currently unavailable (its plugin may be disabled or unregistered)",
+  viewRetry: "Retry",
   caretPreview: "Caret preview",
   caretPreviewText: "Custom caret — width & length as you like",
   settingsAccentHint: "Used for light / dark mode respectively",
@@ -933,6 +943,9 @@ interface Settings {
   setTypewriter: (v: boolean) => void;
   caretAnimate: boolean;
   setCaretAnimate: (v: boolean) => void;
+  /** 启动默认主页视图 id（"" = 欢迎页，"builtin:home" = Workflowy，或插件视图 id） */
+  homeView: string;
+  setHomeView: (v: string) => void;
   /** 主题已解析：当前是否暗色（system 跟随时实时变化） */
   dark: boolean;
   t: (key: string, vars?: Vars) => string;
@@ -1013,6 +1026,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         setTypewriter: (v) => prefs.set({ typewriter: v }),
         caretAnimate: cfg.caretAnimate,
         setCaretAnimate: (v) => prefs.set({ caretAnimate: v }),
+        homeView: cfg.homeView,
+        setHomeView: (v) => prefs.set({ homeView: v }),
         dark: resolveDark(cfg.theme, systemDark),
         t,
       }}

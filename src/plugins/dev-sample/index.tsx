@@ -1,5 +1,5 @@
 // 开发期样例插件：只为验证桥接层契约（M1 的验收件），生产构建不注册（见 ../index.ts）。
-// 把 ctx 的每个命名空间各用一次：读树、订阅事件、写设置、三个入口注册表、词典、日志、崩溃隔离。
+// 把 ctx 的每个命名空间各用一次：读树、订阅事件、写设置、四个入口注册表、词典、日志、崩溃隔离。
 // 它是"第二个作者"之前的第一个作者：契约哪里别扭，先在这里暴露。
 import { useEffect, useState } from "react";
 import { HOST_API, type Plugin, type PluginContext, type TreeNode } from "../../kernel/api";
@@ -166,11 +166,38 @@ export const devSample: Plugin = {
       title: () => ctx.i18n.t("badgeTitle"),
       component: BadgeButton,
     });
+    /** 主区视图：验证视图插槽的崩溃隔离（宿主在 PaneView 外包了 PluginBoundary，崩了只塌这一页） */
+    function CrashView() {
+      const t = ctx.i18n.useT();
+      const [boom, setBoom] = useState(false);
+      return (
+        <div className="flex flex-col gap-3 p-4 text-[0.833rem] text-ink">
+          <p className="m-0">{t("viewHint")}</p>
+          <div>
+            <button className="btn-outline text-[0.8rem]" onClick={() => setBoom(true)}>
+              {t("viewCrash")}
+            </button>
+          </div>
+          {boom && <Bomb />}
+        </div>
+      );
+    }
+
     ctx.ui.registerButton({
       id: "mark",
       zone: "title-right",
       title: () => ctx.i18n.t("markTitle"),
       component: TitleMark,
+    });
+    ctx.ui.registerView({
+      id: "view",
+      title: () => ctx.i18n.t("viewTitle"),
+      tooltip: () => ctx.i18n.t("viewTooltip"),
+      icon: pluginIcon,
+      singleton: true,
+      navEntry: true,
+      order: 20,
+      component: CrashView,
     });
     log.info("activated, hostApi", HOST_API);
   },

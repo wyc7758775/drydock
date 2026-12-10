@@ -58,11 +58,12 @@ export class NoteService {
   }
 
   /**
-   * 保存笔记正文（编辑/自动保存/Home 大纲落盘）。
-   * 故意不发事件：正文变化不影响名录/文件树/标签；将来做反向链接索引时再补 noteSaved。
+   * 保存笔记正文（编辑 / 自动保存 / Home 大纲 / 插件无损写回），落盘后发 noteContentSaved。
+   * 载荷只有 path，供看板、同步等投影按需重读。
    */
   async saveContent(path: string, raw: string): Promise<void> {
     await backend.writeNote(path, raw);
+    this.bus.emit({ type: "noteContentSaved", path });
   }
 
   /** 移入回收站，发 noteTrashed。Home.md 是固定入口，拒绝回收 */

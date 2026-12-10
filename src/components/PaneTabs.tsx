@@ -5,12 +5,10 @@
 // 关栏没有按钮（拖拽拆分自由布局，关掉全部标签即得空栏）。
 // 只调领域服务（Workspace / NoteService），布局渲染由 PaneView 负责。
 import { useRef, useState } from "react";
-import { PluginBoundary, useDomain, useRegistryVersion, useWorkspaceVersion } from "../kernel";
+import { PluginBoundary, PluginIcon, safeText, useDomain, useRegistryVersion, useWorkspaceVersion } from "../kernel";
 import { useSettings } from "../i18n";
-import { HOME_PATH } from "../outline/store";
-import { RESET_HOME_EVENT } from "../outline/home-bus";
 import { NODE_MIME } from "./home/outlineKit";
-import type { Pane } from "../domain/workspace";
+import { tabFilePath, type Pane } from "../domain/workspace";
 import WindowControls, { SHOW_WINDOW_CONTROLS } from "./WindowControls";
 import { Icon } from "./icons";
 
@@ -27,16 +25,14 @@ interface Props {
   onNewNote: (folder: string) => void;
 }
 
-function tabLabel(path: string): string {
-  if (path === HOME_PATH) return "Workflowy"; // 固定入口显示名（存储路径仍是 Home.md）
+function fileTabLabel(path: string): string {
   return path.split("/").pop()?.replace(/\.(md|excalidraw|canvas)$/i, "") ?? "";
 }
 
 /** 标签图标按文件类型对应：md→note、手绘→pen、白板→canvas、PDF→pdf、图片→image */
 const IMG_RE = /\.(png|jpe?g|gif|webp|svg)$/i;
 
-function tabIcon(path: string) {
-  if (path === HOME_PATH) return "home" as const;
+function fileTabIcon(path: string) {
   if (/\.excalidraw$/i.test(path)) return "pen" as const;
   if (/\.canvas$/i.test(path)) return "canvas" as const;
   if (/\.pdf$/i.test(path)) return "pdf" as const;
@@ -48,8 +44,9 @@ export default function PaneTabs({ pane, active, titleEdge, onNewNote }: Props) 
   const { t } = useSettings();
   const { workspace, plugins } = useDomain();
   useWorkspaceVersion(); // 标签增删/切换/激活跟随工作台版本
-  // 标题栏右端的插件常驻按钮（内核注册表渲染，插件启停时跟着增删）
+  // 标题栏右端的插件常驻按钮与主区视图元数据（内核注册表渲染，插件启停时跟着刷新）
   useRegistryVersion(plugins.ui.buttons);
+  useRegistryVersion(plugins.ui.views);
   const rightButtons = plugins.ui.buttonsIn("title-right");
 
   // 本栏内正被拖拽的标签 id（淡化显示）；dropIndex = 落点指示线的插入位置
@@ -143,7 +140,20 @@ export default function PaneTabs({ pane, active, titleEdge, onNewNote }: Props) 
       >
         {pane.tabs.map((tab) => {
           const on = tab.id === pane.activeTabId;
-          const isHome = tab.path === HOME_PATH;
+          const viewEntry =
+            tab.content.kind === "view" ? plugins.ui.views.get(tab.content.viewId) : undefined;
+          const label =
+            tab.content.kind === "view"
+              ? viewEntry
+                ? safeText(viewEntry.title, tab.content.viewId)
+                : tab.content.viewId
+              : fileTabLabel(tab.content.path);
+          const tooltip =
+            tab.content.kind === "view"
+              ? viewEntry
+                ? safeText(viewEntry.tooltip ?? viewEntry.title, tab.content.viewId)
+                : tab.content.viewId
+              : tab.content.path;
           return (
             <div
               key={tab.id}
@@ -154,7 +164,7 @@ export default function PaneTabs({ pane, active, titleEdge, onNewNote }: Props) 
               ]
                 .filter(Boolean)
                 .join(" ")}
-              title={tab.path}
+              title={tooltip}
               draggable
               onDragStart={(e) => {
                 e.dataTransfer.setData(TAB_MIME, JSON.stringify({ paneId: pane.id, tabId: tab.id }));
@@ -200,7 +210,13 @@ export default function PaneTabs({ pane, active, titleEdge, onNewNote }: Props) 
               onDrop={handleDrop}
               onClick={() => {
                 workspace.activateTab(pane.id, tab.id);
-                if (isHome) window.dispatchEvent(new CustomEvent(RESET_HOME_EVENT));
+                if (viewEntry?.onReopen) {
+                  try {
+                    viewEntry.onReopen();
+                  } catch {
+                    /* 插件回调异常不影响标签切换 */
+                  }
+                }
               }}
               onMouseDown={(e) => {
                 // 中键按下即关（preventDefault 压掉 Windows 自动滚动手势，auxclick 就不再来了）
@@ -209,8 +225,18 @@ export default function PaneTabs({ pane, active, titleEdge, onNewNote }: Props) 
                 workspace.closeTab(pane.id, tab.id);
               }}
             >
-              <Icon name={tabIcon(tab.path)} size="lg" className="tab-icon" />
-              <span className="tab-label">{tabLabel(tab.path)}</span>
+              {tab.content.kind === "view" ? (
+                viewEntry?.icon ? (
+                  <PluginIcon size="lg" className="tab-icon">
+                    {viewEntry.icon}
+                  </PluginIcon>
+                ) : (
+                  <Icon name="diagram" size="lg" className="tab-icon" />
+                )
+              ) : (
+                <Icon name={fileTabIcon(tab.content.path)} size="lg" className="tab-icon" />
+              )}
+              <span className="tab-label">{label}</span>
               <button
                 className="tab-close"
                 data-tip={t("closeTab")}
@@ -238,9 +264,9 @@ export default function PaneTabs({ pane, active, titleEdge, onNewNote }: Props) 
           onClick={() => {
             const cur =
               pane.tabs.find((tb) => tb.id === pane.activeTabId) ?? pane.tabs[pane.tabs.length - 1];
-            const p = cur?.path;
+            const p = tabFilePath(cur);
             const folder =
-              p && p !== HOME_PATH && /\.md$/i.test(p) && p.includes("/")
+              p && /\.md$/i.test(p) && p.includes("/")
                 ? p.slice(0, p.lastIndexOf("/"))
                 : "";
             onNewNote(folder);
