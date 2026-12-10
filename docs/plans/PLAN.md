@@ -1,5 +1,51 @@
 # Plan
 
+## 轮次 2026-12-10：任务看板打磨——真实拖拽、动效、主题同步、设置归位
+
+### 目标
+
+本人实测 W5 后的反馈：logo 不要 / 无法拖动 / 没有动效（拖拽、展开收起）/ 主题没同步 / 写回 500 / 插件配置放设置弹窗。
+本轮逐项收口，并把自测方式从合成事件换成**真实鼠标**（合成事件只验证了"第一次能拖"，漏掉了之后全拖不动的 bug）。
+对应产品日记 `产品TODO.md` 第一节 W5.1 与 `PRD-需求任务看板.md` 第八节。
+
+### Tasks
+
+- [x] B1 写回 500：根因是 web 模式的开发后端（8787）没起，Vite 代理把 ECONNREFUSED 包成 500；重启隔离 dev-server 恢复，非插件 bug · evidence: `curl -s -o /dev/null -w "%{http_code}" http://localhost:5188/api/health` → 200；真实拖拽后 `devvault/tasks/*.md` 的 `phase` 改写
+- [x] B2 去掉内侧栏 logo；插件配置归位到设置弹窗「任务看板」分区（默认创建目录 + 看板显示），与看板「显示」浮层共用 `DisplayControls`，经 `ctx.settings.onChange` 双向同步 · evidence: 设置里点「列表 / 按项目」→ 背后看板实时切换；浮层改回「按阶段」→ 设置面板同步；`localStorage` 的 `drydock.prefs.plugins["task-board"].display` 落盘
+- [x] B3 主题同步：`--tb-*` 中性色全部由应用语义 token（`--paper / --surface / --ink / --line / --accent / --font-ui` …）用 `color-mix` 派生，字号用 rem、图标随界面字号缩放；图标按 `docs/icon-theme.md` 重画为线性 `currentColor` · evidence: 切「明亮」→ 画布 `rgb(255,255,255)`、`--tb-brand` = `#b45309`；切「纸张」预设 → 画布 `rgb(244,239,228)`；根字号 15→18px 时卡片标题 13.005→15.606px；`npm run check:theme` ✓
+- [x] B4 拖拽引擎重写为纯指针事件（`drag.tsx`）：原生 HTML5 拖拽在内嵌 WebView 里起拖即被中止（实测 `dragstart` 后没有 `drop` 就 `dragend`）· evidence: 真实鼠标（`cua.drag`）看板跨列、列表行跨组连拖均落位；`phase` 改写、其余字段与正文逐字节保留
+- [x] B5 真实输入暴露的三个 bug：起拖后 `pending` 未清导致"只有第一次能拖"；松手补发的 click 早于 `settle`（守卫时间戳打晚了会误开抽屉）；极速甩动时松手前一帧未跑（落点改为同步判定）· evidence: 修前事件日志显示第二次 `pointerdown` 后引擎未挂窗口监听；修后连拖两次均落位且不误开抽屉
+- [x] B6 空分组照 Linear：空分组默认不占整列，但在看板上收成最右侧的窄列、仍是落点，拖进去即恢复整列；列表视图拖拽时底部浮出「拖入空分组」托盘；点击窄列 = 开启「显示空分组」 · evidence: 真实鼠标把 IM-001 拖进「待部署」窄列 → 该列恢复 312px 回到原位，`IM-001.md` `phase: to_deploy`
+- [x] B7 位移动画（FLIP）扩到列：条目换位、邻列平移、空列收窄 / 窄列展开；测量期间把在途动画拨到终态（落子会通知两轮，第二轮落在第一轮动画中途时直接量会让卡片得到与所在列相反的位移）· evidence: 按帧采样：被拖空的列 `translateX(-1620px)→none` 且宽 312→40，邻列 `translateX(324px)→none`，列内卡片无独立位移
+- [x] B8 其余动效：分组 / 列的 `grid-template-rows` 与宽度过渡、内侧栏与上下文侧栏宽度过渡、抽屉滑入滑出、浮层 / 弹窗 / 菜单入场、状态图标切换、`prefers-reduced-motion` 兜底 · evidence: 真实点击逐项核对：分组折叠后高 37px 且内容 `inert`；抽屉 Esc 后带 `is-closing` 动画再卸载
+- [x] B9 单击任务行 / 卡片即选中并打开详情抽屉（Linear 的 Peek 是默认行为），去掉行尾「⋯」悬停按钮 · evidence: 单击 BLE-001 行 → 抽屉出现（332px）；再点同一行保持打开；点别的行切换内容
+- [x] B10 门禁 · evidence: `npm run typecheck` 0；`npm run lint -- --quiet` 0 error（79 warnings = 基线，`src/plugins/task-board` 0 warning）；`check:i18n` ✓；`check:theme` ✓（色板 36 / 暗色覆盖 62 / 预设 2）；`check:kernel` ✓ 85 条断言；`npm run build` ✓
+
+### 遗留
+
+- 设置分区副标题写着「扫描范围」，但当前只有"默认创建目录"可配，扫描仍是全库：要么补扫描范围配置，要么改文案。
+- 应用外壳（左侧栏 / 标签条）与看板的视觉语言差距较大（本人 12-10 观察：看板更好看）——是否让外壳向看板靠拢，或加一套 Linear 风格主题预设，待本人定。
+- 列表视图的「拖入空分组」托盘是 Linear 之外的补充（Linear 列表没有跨组拖拽）；隐藏窄列遵循 Linear 官方看板文档（hidden columns show up as the last column，可直接拖入）。
+
+---
+
+## 轮次 2026-12-08：M2 主区视图与主页插槽 + Linear 风格需求任务看板插件（`task-board`）
+
+### 目标
+
+解冻 M2，把工作台标签页从写死 `path: string` 升级成通用视图插槽，让插件能像 Workflowy 一样挂在侧栏顶部、全局唯一打开并设为默认主页；同时落地第一个正式主区插件 `src/plugins/task-board/`（Linear 风格，三层模型 `Project(模块+上下文) ← Requirement ← Task(MR)`）。
+对应产品日记 `产品TODO.md` 第一节 M2 / W5 与 `PRD-需求任务看板.md`。
+
+### Tasks
+
+- [x] M2.1 领域与事件：`Workspace` 的 `Tab` 升级为 `TabContent`（file / view）；`Preferences` 新增 `homeView`；`events.ts` + `NoteService.saveContent` 新增 `noteContentSaved` · evidence: `npm run check:kernel` 85 条断言全过
+- [x] M2.2 内核视图注册表与桥接：`api.ts` / `registries.ts` / `bridge.ts` / `workspace-open.ts` 新增 `ui.registerView` 与 `workspace.openView`，停用时自动释放并关闭打开的视图标签；修复 `PluginBoundary` 崩溃态在父组件重渲染时被清掉的 M1 遗留 bug（改为按组件函数身份 `element.type` 比较）· evidence: `grep -rniE "task-board|taskBoard|dev-sample|devSample|builtinPlugins" src/kernel` → 0
+- [x] M2.3 界面去特权接线：`registerBuiltinViews.tsx` 把 Workflowy 挂到 `views` 注册表，`PaneView / PaneTabs / Sidebar / EmptyState / App` 去除 `HOME_PATH` 特权硬编码；`SettingsModal` 新增「启动默认主页」选择器 · evidence: `grep -rn "HOME_PATH" src/components/PaneView.tsx src/components/PaneTabs.tsx src/components/Sidebar.tsx src/kernel/workspace-open.ts` → 0
+- [x] W5.1 `src/plugins/task-board/` 落地：三层实体 + 两层状态模型（`model.ts`）、逐行外科手术无损 frontmatter 写回器（`frontmatter.ts`）、投影 Store + 聚焦重扫兜底（`store.ts`）、遵循 `docs/icon-theme.md` 的 `currentColor` 线性图标（`icons.tsx`）、四视图 + List/Board 切换 + 拖拽写回 + Display/Filter/QuickCreate/PeekDrawer/键盘流（`views.tsx`、`overlays.tsx`、`i18n.ts`、`styles.css`）· evidence: `npm run typecheck` 0、`npm run lint -- --quiet` 0 error、`npm run check:i18n` ✓（412 key + 2 插件词典）、`npm run check:theme` ✓、`npm run check:kernel` ✓（85 条断言）、`npm run build` ✓
+- [x] E2E 隔离 `devvault` 实测（`.dev-vaults.json` 测前备份测后还原）：今日活跃 / 全部任务 / 需求进度与新建自动继承 `project` / 项目 Context 三栏面板与内链直开 / Board 拖拽跨列保留手写注释与正文 / Space 快览与 S 改阶段 / 设默认主页冷启动直达 / 切英文跟随 / 停用退回欢迎页 / 视图崩溃态保持与「重试」恢复 · evidence: 全项通过
+
+---
+
 ## 轮次 2026-12-07：插件系统（插件化 M1）· 当务之急第一刀
 
 ### 目标
