@@ -2,6 +2,8 @@
 //   三层实体：Project（模块 + 上下文容器） ← Requirement（需求，可选） ← Task（单次 MR）
 //   两层状态：固定 5 大类（算进度 / 筛选） + 可映射的具体研发阶段
 
+import { isoDate, localDateOf as hostLocalDateOf } from "../../kernel/api";
+
 export type StatusCategory =
   | "backlog"
   | "unstarted"
@@ -124,7 +126,7 @@ export interface ProjectItem {
   contexts: ProjectContextItem[];
   created: string;
   updated: string;
-  bodyPreview: string;
+  body: string;
 }
 
 export interface RequirementItem {
@@ -138,7 +140,7 @@ export interface RequirementItem {
   links: TaskLink[];
   created: string;
   updated: string;
-  bodyPreview: string;
+  body: string;
 }
 
 export interface TaskItem {
@@ -160,7 +162,7 @@ export interface TaskItem {
   mirrorStatus?: string;
   created: string;
   updated: string;
-  bodyPreview: string;
+  body: string;
 }
 
 export type BoardEntity = ProjectItem | RequirementItem | TaskItem;
@@ -333,12 +335,9 @@ export function taskProgress(tasks: readonly TaskItem[]): {
   return { total, done, active, blocked };
 }
 
-export function todayDateStr(now = new Date()): string {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
+/** 日期写法与宿主同一份：本地日期的 ISO 写法（YYYY-MM-DD），按本地时区取日 */
+export const todayDateStr = isoDate;
+export const localDateOf = hostLocalDateOf;
 
 /** 今日活跃视图判据：推进中（Started 大类）或阻塞中，或今天更新过（含今天刚完成的项） */
 export function isActiveOrToday(task: TaskItem, today = todayDateStr()): boolean {
@@ -346,7 +345,7 @@ export function isActiveOrToday(task: TaskItem, today = todayDateStr()): boolean
   if (cat === "canceled") return false;
   if (cat === "started") return true;
   if (task.blocked && cat !== "completed") return true;
-  return task.updated.slice(0, 10) === today;
+  return localDateOf(task.updated) === today;
 }
 
 /** 排序比较器（升序 = 靠前）。单独导出是给拖拽预判落点用：不排整表也能算出条目会插在第几位 */
@@ -425,8 +424,8 @@ export function formatRelativeDate(
   iso: string,
   t: (key: string, vars?: Record<string, string | number>) => string
 ): string {
-  const day = iso.slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return "";
+  const day = localDateOf(iso);
+  if (!day) return "";
   const today = todayDateStr();
   if (day === today) return t("timeToday");
   const d1 = new Date(`${today}T00:00:00`).getTime();

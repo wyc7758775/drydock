@@ -20,6 +20,7 @@ import Sidebar, { FOCUS_SEARCH_EVENT } from "./components/Sidebar";
 import PaneView from "./components/PaneView";
 import DropImport from "./components/DropImport";
 import SettingsModal from "./components/SettingsModal";
+import { PropertiesHost } from "./components/PropertiesPanel";
 import VaultSwitcher from "./components/VaultSwitcher";
 import { BUILTIN_HOME_VIEW_ID, registerBuiltinViews } from "./components/registerBuiltinViews";
 import { OPEN_NOTE_EVENT } from "./components/WikiLink";
@@ -27,6 +28,7 @@ import { EDIT_SCENE_EVENT, emitEditScene } from "./components/ExcalidrawBlock";
 import { DrydockMark, I } from "./components/icons";
 import { HOME_PATH } from "./outline/store";
 import { OPEN_HOME_EVENT, NAV_BACK_EVENT, NAV_FORWARD_EVENT } from "./outline/home-bus";
+import { visibleTree } from "./domain/visibility";
 
 /** 一次"打开的仓库"会话：领域容器 + 仓库引用。切换仓库 = 整个 session 换新 */
 interface NavSnapshot {
@@ -305,7 +307,8 @@ function VaultApp({
   }, [workspace, captureNav, pushNav]);
 
   const refreshTree = useCallback(async () => {
-    setTree(await backend.tree());
+    // 文件树只显示可见部分：属性里写了 hidden 的笔记、以及因此变空的文件夹不列出
+    setTree(visibleTree(await backend.tree()));
   }, []);
 
   // 一批事件（如改名一个含 50 篇笔记的文件夹）只刷一次树，避免逐条事件各拉一次目录
@@ -321,7 +324,8 @@ function VaultApp({
   /** 外部文件变化（资源管理器增删/重命名）：刷新文件树，并关闭已不存在文件的标签 */
   const syncExternalChanges = useCallback(async () => {
     const next = await backend.tree();
-    setTree(next);
+    directory.syncFromTree(next); // 外部改过 hidden / 新建过的笔记：名录的隐藏标记与缺的条目对齐
+    setTree(visibleTree(next));
     const valid = new Set<string>();
     const walk = (nodes: import("./backend").TreeNode[]) => {
       for (const n of nodes) {
@@ -330,14 +334,16 @@ function VaultApp({
       }
     };
     walk(next);
-    for (const pane of workspace.paneList) {
-      for (const tab of [...pane.tabs]) {
-        if (tab.content.kind === "file" && tab.content.path !== HOME_PATH && !valid.has(tab.content.path)) {
-          workspace.clearPath(tab.content.path);
+      for (const pane of workspace.paneList) {
+        for (const tab of [...pane.tabs]) {
+          if (tab.content.kind === "file" && tab.content.path !== HOME_PATH && !valid.has(tab.content.path)) {
+            workspace.clearPath(tab.content.path);
+          }
         }
       }
-    }
-  }, [workspace]);
+    },
+    [workspace, directory]
+  );
 
   // 文件系统监听：外部增删/重命名后（防抖）同步文件树与标签
   useEffect(() => {
@@ -428,6 +434,7 @@ function VaultApp({
         "folderCreated",
         "folderRenamed",
         "folderTrashed",
+        "noteVisibilityChanged",
       ],
       (e) => {
         scheduleRefreshTree();
@@ -712,6 +719,7 @@ function VaultApp({
       <DropImport />
 
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      <PropertiesHost />
     </div>
   );
 }

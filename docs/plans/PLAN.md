@@ -1,5 +1,39 @@
 # Plan
 
+## 轮次 2026-12-11：笔记属性原子化 + 隐藏 + Linear 不开笔记不露属性 + 属性面板三组件
+
+### 目标
+
+本人提三条 + 看实测后追加四条：有编辑文件属性的入口；`type` 与「是否隐藏」做成任何插件都能用的内核数据、Linear 的笔记和文件夹都不展示；
+Linear 里任何地方都不要打开笔记的入口、也不露属性；属性名用「下拉选择 + 自动添加」；时间用日期组件、存人看得懂的 ISO 日期；`tags` 用多选下拉。
+对应产品日记 `产品TODO.md` 的 W5.2–W5.6、`PRD-笔记属性与类型.md`、`PRD-需求任务看板.md` 第九节。边界纪律见 `AGENTS.md`「笔记属性约定」。
+
+### Tasks
+
+- [x] P1 `src/lib/frontmatter.ts`：frontmatter 全项目唯一实现（无损写回从看板插件搬来）；`isoDate` / `localDateOf` / `isDateText` · evidence: `check:kernel` 断言注释、引号、裸日期、CRLF、BOM 逐字节保留
+- [x] P2 领域：`events.ts` 加 `noteVisibilityChanged`；`domain/visibility.ts` 的 `visibleTree`；`NoteDirectory` 带 `hidden`、`visible()`、`syncFromTree` · evidence: `check:kernel` 断言「文件夹内全隐藏则文件夹隐藏、原本空的文件夹保留」
+- [x] P3 应用：`property-service`（`read / readText / patch / replaceText / saveBody / knownKeys / knownTags`）；`NoteService.create(name, folder, init?)` · evidence: `saveBody` 后属性区只有 `updated` 变
+- [x] P4 后端（Rust + web 两份）：读文件头标 `meta { type, hidden }`、搜索跳过隐藏笔记、`frontmatter_index` 出全库属性索引，按 mtime + 大小缓存 · evidence: `cargo test --lib note_meta` 6 条；`GET /api/frontmatter-index` 不含隐藏任务的 `phase / kind`
+- [x] P5 内核契约（只加不改，`HOST_API` 仍是 1）：`notes.getProperties / patchProperties / saveBody / propertyKeys / tags`、`directory.visible`、`ui.openProperties / markdownToHtml / hydrateMarkdown`、转出 `splitFrontmatter / isoDate / localDateOf`；`host-ui.ts` 让内核不 import 界面 · evidence: `check:kernel` 116 条断言（85 → 116）
+- [x] P6 属性面板 `PropertiesPanel.tsx`：表单 / 源码；值按类型给组件（开关 / 日期组件 / 标签多选 / YAML 多行 / 文本）；属性名组合框；入口 = 编辑器「⋯」菜单 + 文件树右键 · evidence: 隔离 `devvault` 真实鼠标键盘逐项，见 PRD 第五节
+- [x] P7 编辑器只拥有正文：保存改走 `saveBody`，`buildRaw` / `fmRef` 删除；发布面板改读属性服务；`[[` 候选用 `directory.visible()`；文件树显示 `visibleTree` · evidence: 笔记开着时面板加 `reviewer` → 回编辑器敲字 → 磁盘只多那一行；`[[` 候选只有 6 篇可见笔记
+- [x] P8 看板插件：`type: linear` + `kind` + `hidden: true`；去掉 11 处「打开笔记」与 5 处「属性」入口；回车开抽屉；点标题改名；抽屉正文可看可改；日期按本地日期 · evidence: 看板里按钮文本与 `title` 搜不到「属性」「打开笔记」；新建任务文件格式正确
+- [x] P9 日期统一 `YYYY-MM-DD`：`saveBody`、新建笔记模板（Rust + web）、PDF 导入 · evidence: 编辑器保存后磁盘 `updated: "2026-12-11"`
+- [x] P10 修门禁自身的坑：`check-kernel.mjs` 用 `console.error` 报失败，而 `entry.ts` 把 `console.error` 静音了 → 失败时一个字都不打印。改成直接写 `process.stderr` · evidence: 故意写错一条断言，失败原因可见
+- [x] P11 门禁 · evidence: `npm run typecheck` 0；`npm run lint -- --quiet` 0 error（79 warnings = 基线）；`check:i18n` ✓ 434 key + 2 插件词典；`check:theme` ✓；`check:kernel` ✓ 116 条；`npm run build` ✓；`cargo check --lib` ✓；`cargo test --lib note_meta` 6 条 ✓
+- [x] P12 第二遍实测（每个交互真实鼠标再做一遍）修掉 6 处：日历选完日期焦点丢失（新加行加不上属性 / 已有行也掉）；敲新名字回车后焦点留在名字框（接着敲的字变成第二个属性名）；标签行高 6px；手敲 `2026-12-3` 落盘后不算日期；编辑器 `saveNow()` 不看有没有改动就写盘，没改的笔记点「⋯ → 属性」`updated` 就变今天；新建的空值属性里敲 `false` / `true` / `3` 被存成字符串 · evidence: 修后 P11 全部重跑数字不变；交互重做见 `PRD-笔记属性与类型.md` 5.3 与 5.4（不改内容点「属性」/ `Ctrl+S` / 锁再解锁，磁盘 `updated` 不变；敲字后照常落盘；12-12 补做隐藏 / 源码模式 / 右键入口 / Linear / 搜索的第二遍）
+
+### 遗留
+
+- 抽屉里「阶段 / 优先级……」上方那行「属性」小标题留不留，等本人看后定。
+- 老笔记的 `created` 还是长时间戳：不主动迁移，面板里显示成日期，一改就变成 `YYYY-MM-DD`。
+- 桌面端（Rust 后端）的搜索跳过隐藏笔记、属性索引、新建笔记模板只过了单元测试，没在打包后的应用里用真实鼠标点过。
+- 正文被外部改写时编辑器 / 抽屉不跟着刷新（S1）。
+- 关掉属性面板后焦点不回到编辑器，要再点一下正文才能接着敲字。
+- 属性名可以起成数字样（`2026-12-3: ""`），面板没拦。
+
+---
+
 ## 轮次 2026-12-10：任务看板打磨——真实拖拽、动效、主题同步、设置归位
 
 ### 目标

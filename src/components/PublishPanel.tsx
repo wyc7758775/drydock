@@ -12,14 +12,13 @@ import { I } from "./icons";
 interface Props {
   editor: TipTapEditor;
   pathRef: { current: string };
-  fmRef: { current: Record<string, unknown> };
   title: { current: string };
   onBack: () => void;
 }
 
-export default function PublishPanel({ editor, pathRef, fmRef, title, onBack }: Props) {
+export default function PublishPanel({ editor, pathRef, title, onBack }: Props) {
   const { t } = useSettings();
-  const { notes: noteService } = useDomain();
+  const { notes: noteService, properties } = useDomain();
   const [exportState, setExportState] = useState<"idle" | "busy" | "done" | "error">("idle");
   const [exportMsg, setExportMsg] = useState("");
   const [pdfState, setPdfState] = useState<"idle" | "busy" | "done" | "error">("idle");
@@ -33,17 +32,22 @@ export default function PublishPanel({ editor, pathRef, fmRef, title, onBack }: 
   const [pubUrl, setPubUrl] = useState("");
   const [copied, setCopied] = useState(false);
 
+  // 笔记属性经属性服务读（编辑器不再缓存 frontmatter）；slug / publishedAt 也经它无损写回
+  const [fm, setFm] = useState<Record<string, unknown>>({});
   useEffect(() => {
     const cfg = getPublishConfig();
     setServerUrl(cfg.serverUrl);
     setToken(cfg.token);
-    setSlug(String(fmRef.current.slug || randomSlug()));
-  }, [fmRef]);
+    void properties.read(pathRef.current).then((data) => {
+      setFm(data);
+      setSlug(String(data.slug || randomSlug()));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const date = () => {
-    const fm = fmRef.current;
-    const t = String(fm.publishedAt || fm.created || "");
-    return t ? t.slice(0, 10) : new Date().toISOString().slice(0, 10);
+    const d = String(fm.publishedAt || fm.created || "");
+    return d ? d.slice(0, 10) : new Date().toISOString().slice(0, 10);
   };
 
   const doExport = async () => {
@@ -53,7 +57,7 @@ export default function PublishPanel({ editor, pathRef, fmRef, title, onBack }: 
       const html = await inlineAssets(editor.getHTML());
       const titleText = title.current.trim() || t("untitled");
       const doc = await composeArticleHtml(titleText, html, {
-        tags: tagsOf(fmRef.current),
+        tags: tagsOf(fm),
         date: date(),
       });
       const fileName = `${titleText.replace(/[\\/:*?"<>|]/g, "_")}.html`;
@@ -93,7 +97,7 @@ export default function PublishPanel({ editor, pathRef, fmRef, title, onBack }: 
       const titleText = title.current.trim() || t("untitled");
       // 排版与 HTML 导出同源；jspdf/html-to-image 较重，动态 import 不进首屏包
       const doc = await composeArticleHtml(titleText, html, {
-        tags: tagsOf(fmRef.current),
+        tags: tagsOf(fm),
         date: date(),
       });
       const { articleHtmlToPdf, bytesToBase64 } = await import("../lib/mdToPdf");
@@ -144,7 +148,7 @@ export default function PublishPanel({ editor, pathRef, fmRef, title, onBack }: 
         slug: slug.trim(),
         title: titleText,
         html,
-        tags: tagsOf(fmRef.current),
+        tags: tagsOf(fm),
         date: date(),
       });
       const full = base + data.url;
@@ -152,9 +156,9 @@ export default function PublishPanel({ editor, pathRef, fmRef, title, onBack }: 
       setPubMsg(t("pubOk"));
       setPubState("done");
       setPublishConfig({ serverUrl: base, token: token.trim() });
-      fmRef.current.slug = slug.trim();
-      fmRef.current.publishedAt = new Date().toISOString();
-      noteService.requestSave();
+      const publishedAt = new Date().toISOString();
+      await properties.patch(pathRef.current, { slug: slug.trim(), publishedAt });
+      setFm((prev) => ({ ...prev, slug: slug.trim(), publishedAt }));
     } catch (e: any) {
       console.error(e);
       setPubState("error");

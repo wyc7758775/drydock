@@ -3,12 +3,16 @@
 //       注册表语义 / 插件配置校验 / Home 全局唯一。
 import { createDomain } from "../../src/kernel/composition";
 import { appContext } from "../../src/kernel/app-context";
-import { HOST_API, type Plugin, type PluginContext } from "../../src/kernel/api";
+import { HOST_API, isoDate, localDateOf as hostLocalDateOf, type Plugin, type PluginContext } from "../../src/kernel/api";
 import { openInWorkspace, openViewInWorkspace } from "../../src/kernel/workspace-open";
 import { Registry } from "../../src/kernel/registry";
 import { DEFAULT_HOME_VIEW, normalize } from "../../src/domain/preferences";
-import { parseEntityMarkdown, patchFrontmatter } from "../../src/plugins/task-board/frontmatter";
-import { taskProgress } from "../../src/plugins/task-board/model";
+import { NoteDirectory } from "../../src/domain/directory";
+import { visibleTree } from "../../src/domain/visibility";
+import { patchFrontmatter } from "../../src/lib/frontmatter";
+import { parseEntityMarkdown } from "../../src/plugins/task-board/frontmatter";
+import { localDateOf, taskProgress } from "../../src/plugins/task-board/model";
+import { notes as fakeNotes } from "./fake-backend.mjs";
 import yaml from "js-yaml";
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));
@@ -260,9 +264,9 @@ eq(normalize({ homeView: "" }).homeView, "", "空白欢迎页允许为空串");
 eq(normalize({ homeView: "task-board:main" }).homeView, "task-board:main", "合法插件视图 id 可存为默认主页");
 eq(normalize({ homeView: "../bad" }).homeView, DEFAULT_HOME_VIEW, "非法 homeView 回退默认");
 
-// ---------- 9. 任务看板无损 frontmatter 写回与进度投影 ----------
+// ---------- 9. 无损 frontmatter 写回（lib/frontmatter）与看板实体投影 ----------
 const bodyKeep = "\r\n# 蓝牙配网重试\r\n\r\n- 手写记录：不要动这里的 [[双链]] 与 `代码`！\r\n";
-const sampleMd = `---\r\ntype: task\r\nid: BLE-001\r\ntitle: 重试文案\r\nproject: BLE\r\nrequirement: REQ-001\r\nphase: in_progress\r\npriority: high\r\nmirror:\r\n  status: Jira In Progress\r\n---\r\n${bodyKeep}`;
+const sampleMd = `---\r\ntype: linear\r\nkind: task\r\nid: BLE-001\r\ntitle: 重试文案\r\nproject: BLE\r\nrequirement: REQ-001\r\nphase: in_progress\r\npriority: high\r\nmirror:\r\n  status: Jira In Progress\r\n---\r\n${bodyKeep}`;
 const patched = patchFrontmatter(sampleMd, { phase: "to_test", updated: "2026-12-08" });
 ok(patched.endsWith(bodyKeep), "patchFrontmatter 逐字节保留原始正文与 CRLF");
 const parsed = parseEntityMarkdown("tasks/BLE-001.md", patched);
@@ -339,14 +343,145 @@ ok(
   "数组字段以块风格写回且可被 YAML 重新解析"
 );
 ok(nested.endsWith("正文 # 不是注释\r\n---\r\n分割线后的正文\r\n"), "数组写回后正文逐字节不变");
-const noFm = patchFrontmatter("# 没有头部的笔记\r\n\r\n正文\r\n", { type: "task", phase: "todo" });
+const noFm = patchFrontmatter("# 没有头部的笔记\r\n\r\n正文\r\n", { type: "linear", phase: "todo" });
 ok(
-  noFm === '---\r\ntype: task\r\nphase: todo\r\n---\r\n\r\n# 没有头部的笔记\r\n\r\n正文\r\n',
+  noFm === '---\r\ntype: linear\r\nphase: todo\r\n---\r\n\r\n# 没有头部的笔记\r\n\r\n正文\r\n',
   "没有 frontmatter 的文件在顶部补一块"
 );
 const bom = patchFrontmatter("\uFEFF---\nid: x\n---\n\n正文\n", { phase: "done" });
 ok(bom.startsWith("\uFEFF---\nid: x\nphase: done\n---\n\n正文\n"), "BOM 与 LF 文件原样保留");
+eq(parseEntityMarkdown("tasks/X.md", "---\ntype: task\n---\n"), null, "旧写法 type: task 已废止：不再被看板索引");
+
+// ---------- 10. 笔记属性原子化：经 ctx 读写 / 只换正文 / 显隐事件 / 属性面板入口 / 渲染 / 隐藏推导 ----------
+const head = ["---", "# 保留我", 'title: "原标题"', "type: linear", "kind: task", "created: 2026-12-05"];
+fakeNotes.set("tasks/T-1.md", [...head, "---", "", "正文 **不改**"].join("\r\n") + "\r\n");
+await ctxA!.notes.patchProperties("tasks/T-1.md", { phase: "to_test", updated: "2026-12-11" });
+eq(
+  fakeNotes.get("tasks/T-1.md"),
+  [...head, "phase: to_test", 'updated: "2026-12-11"', "---", "", "正文 **不改**"].join("\r\n") + "\r\n",
+  "ctx.notes.patchProperties 无损：注释、引号、裸日期、正文逐字节不变，只追加被点名的键"
+);
+const props = await ctxA!.notes.getProperties("tasks/T-1.md");
+eq(props.phase, "to_test", "ctx.notes.getProperties 读回字符串");
+eq(props.kind, "task", "读回 kind");
+ok(props.created instanceof Date, "裸日期读回是 Date（宿主不替插件改写取值）");
+
+await ctxA!.notes.saveBody("tasks/T-1.md", "新正文\n第二行\n");
+const savedBody = fakeNotes.get("tasks/T-1.md")!;
+const headToUpdated = [...head, "phase: to_test", 'updated: "'].join("\r\n");
+ok(savedBody.startsWith(headToUpdated), "ctx.notes.saveBody 只换正文：属性区除了 updated 全部逐字节保留");
+const stampedTail = savedBody.slice(headToUpdated.length);
+ok(
+  /^\d{4}-\d{2}-\d{2}"\r\n---\r\n\r\n新正文\r\n第二行\r\n$/.test(stampedTail) && stampedTail.startsWith(isoDate()),
+  "正文换成新内容并沿用 CRLF，updated 刷新成当天的 ISO 日期 YYYY-MM-DD（本地时区）"
+);
+
+await ctxA!.notes.saveBody("tasks/T-1.md", "第三版正文\n", "2026-12-11");
+const dayStamped = fakeNotes.get("tasks/T-1.md")!;
+ok(
+  dayStamped === headToUpdated + '2026-12-11"\r\n---\r\n\r\n第三版正文\r\n',
+  "saveBody 的 updated 写法由调用方指定：插件只写到日时照写（日期串带引号，读回仍是字符串）"
+);
+const stamped = await ctxA!.notes.getProperties("tasks/T-1.md");
+eq(stamped.updated, "2026-12-11", "写到日的 updated 读回是字符串，不是 Date");
+
+let vis: unknown = null;
+const offVis = domain.bus.on("noteVisibilityChanged", (e) => {
+  vis = e;
+});
+await ctxA!.notes.patchProperties("tasks/T-1.md", { hidden: true });
+eq(JSON.stringify(vis), JSON.stringify({ type: "noteVisibilityChanged", path: "tasks/T-1.md", hidden: true }), "hidden 由无到有 → 发 noteVisibilityChanged");
+vis = null;
+await ctxA!.notes.patchProperties("tasks/T-1.md", { hidden: false });
+eq(JSON.stringify(vis), JSON.stringify({ type: "noteVisibilityChanged", path: "tasks/T-1.md", hidden: false }), "hidden 由有到无 → 也发");
+vis = null;
+await ctxA!.notes.patchProperties("tasks/T-1.md", { phase: "done" });
+eq(vis, null, "没动 hidden 不发显隐事件");
+offVis();
+
+const evts: string[] = [];
+const offCreate = domain.bus.on(["noteCreated", "noteVisibilityChanged"], (e) => evts.push(e.type));
+const createdPath = await ctxA!.notes.create("LIN-001", "tasks", {
+  properties: { type: "linear", kind: "task", hidden: true },
+  body: "## 执行记录\n",
+});
+eq(createdPath, "tasks/LIN-001.md", "带属性新建返回路径");
+eq(fakeNotes.get(createdPath), "---\ntype: linear\nkind: task\nhidden: true\n---\n\n## 执行记录\n", "首版内容由宿主按「属性 + 正文」写好");
+eq(evts.join(","), "noteCreated,noteVisibilityChanged", "带 hidden 的新笔记：先发 noteCreated 再发 noteVisibilityChanged，文件树据此不列出它");
+offCreate();
+eq(parseEntityMarkdown(createdPath, fakeNotes.get(createdPath)!)?.kind, "task", "新写法 type: linear + kind: task 被看板索引");
+
+// 全库属性索引：属性名下拉 / 标签多选的数据源；隐藏笔记不进索引
+fakeNotes.set("notes/n1.md", "---\ntags:\n  - 蓝牙\n  - \"配网 篇\"\nstatus: todo\n---\n正文\n");
+fakeNotes.set("notes/n2.md", "---\ntags: [蓝牙, retry]\nstatus: doing\n---\n");
+const idxKeys = await ctxA!.notes.propertyKeys();
+const idxTags = await ctxA!.notes.tags();
+eq(idxKeys.filter((k) => k.key === "status").map((k) => k.count).join(","), "2", "ctx.notes.propertyKeys：每个属性名数的是用到它的笔记数");
+eq(idxKeys.find((k) => k.key === "kind")?.count, 1, "隐藏笔记（LIN-001 也写了 kind: task）不计入：只有看得见的 T-1 算一篇");
+const tagRank = idxTags.map((x) => `${x.tag}×${x.count}`);
+eq(tagRank[0], "蓝牙×2", "ctx.notes.tags：块序列和行内写法都收，用得多的排前面");
+eq(
+  [...tagRank.slice(1)].sort().join(","),
+  "retry×1,配网 篇×1",
+  "并列的标签都在（先后跟系统语言排序有关，不写死）；带空格的标签去了引号"
+);
+ok(hostLocalDateOf === localDateOf, "插件用的 localDateOf 就是宿主那一份，日期算法不分叉");
+
+eq(ctxA!.ui.openProperties("x.md"), false, "界面还没登记属性面板时 ctx.ui.openProperties 返回 false");
+const opened: string[] = [];
+const offProps = host.ui.host.registerOpenProperties((p) => opened.push(p));
+eq(ctxA!.ui.openProperties(createdPath), true, "界面登记后转发给宿主");
+eq(opened.join(","), createdPath, "打开的是同一篇笔记的属性面板");
+offProps();
+ok(ctxA!.ui.markdownToHtml("**粗体**").includes("<strong>粗体</strong>"), "ctx.ui.markdownToHtml 用宿主同一套渲染器");
+
+const tree = [
+  {
+    name: "tasks",
+    path: "tasks",
+    kind: "folder",
+    children: [{ name: "a.md", path: "tasks/a.md", kind: "note", meta: { type: "linear", hidden: true } }],
+  },
+  {
+    name: "mixed",
+    path: "mixed",
+    kind: "folder",
+    children: [
+      { name: "h.md", path: "mixed/h.md", kind: "note", meta: { hidden: true } },
+      { name: "v.md", path: "mixed/v.md", kind: "note" },
+    ],
+  },
+  { name: "empty", path: "empty", kind: "folder", children: [] },
+  { name: "top.md", path: "top.md", kind: "note", meta: { type: "linear" } },
+  { name: "hide.md", path: "hide.md", kind: "note", meta: { hidden: true } },
+];
+eq(
+  visibleTree(tree as never)
+    .map((n) => n.path)
+    .join(","),
+  "mixed,empty,top.md",
+  "文件树过滤：隐藏笔记不显示、只剩隐藏笔记的文件夹不显示、本来就空的文件夹照常显示"
+);
+const dir = new NoteDirectory(domain.bus);
+dir.syncFromTree(tree as never);
+eq(dir.all().length, 5, "名录保留全部笔记：[[链接]] 仍解析得到隐藏笔记");
+eq(
+  dir.visible()
+    .map((d) => d.path)
+    .join(","),
+  "mixed/v.md,top.md",
+  "[[ 候选不含隐藏笔记"
+);
+eq(dir.resolve("hide").kind, "resolved", "隐藏笔记仍可被 [[链接]] 解析到");
+dir.dispose();
+
+eq(localDateOf("2026-12-11"), "2026-12-11", "只有日期的串原样用");
+eq(
+  localDateOf(new Date(2026, 11, 11, 0, 30).toISOString()),
+  "2026-12-11",
+  "带时间的换算到本地日期：本地凌晨 00:30 不再被算成昨天"
+);
 
 console.error = noisy.error;
 console.warn = noisy.warn;
-console.log(`✓ 内核冒烟测试通过：${passed} 条断言（宿主生命周期 / M2 视图插槽 / 桥接层 / 注册表 / 无损 frontmatter）`);
+console.log(`✓ 内核冒烟测试通过：${passed} 条断言（宿主生命周期 / M2 视图插槽 / 桥接层 / 注册表 / 无损 frontmatter / 笔记属性与隐藏）`);

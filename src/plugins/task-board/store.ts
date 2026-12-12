@@ -1,14 +1,14 @@
 // 任务看板投影 Store（纯内存投影，权威永远是磁盘上的 .md 文件）：
-//   - 启动全量扫描 vault 里的 .md，按 frontmatter.type 构建 projects / requirements / tasks 投影
+//   - 启动全量扫描 vault 里 type: linear 的笔记，按 kind 构建 projects / requirements / tasks 投影
 //   - 订阅 noteCreated / noteContentSaved / noteRenamed / noteMoved / noteTrashed / vault.onChange 自动收敛
-//   - 写操作全部经 ctx.notes.create / saveContent，乐观更新 UI、失败自动回滚
+//   - 写操作全部经 ctx.notes.create / patchProperties / saveBody（无损），乐观更新 UI、失败自动回滚
 import type { PluginContext, TreeNode } from "../../kernel/api";
 import {
-  buildProjectMarkdown,
-  buildRequirementMarkdown,
-  buildTaskMarkdown,
+  LINEAR_TYPE,
+  buildProjectDraft,
+  buildRequirementDraft,
+  buildTaskDraft,
   parseEntityMarkdown,
-  patchFrontmatter,
 } from "./frontmatter";
 import {
   todayDateStr,
@@ -30,12 +30,19 @@ export interface BoardSnapshot {
   error: string | null;
 }
 
-function collectMarkdownPaths(nodes: readonly TreeNode[], out: string[] = []): string[] {
+/** 树里是否有任何节点带 meta（= 后端支持属性标记）。没有任何节点带时退回全库读 */
+function treeHasMeta(nodes: readonly TreeNode[]): boolean {
+  return nodes.some((n) => (n.kind === "folder" ? treeHasMeta(n.children ?? []) : n.kind === "note" && n.meta !== undefined));
+}
+
+/** 要读的笔记。后端标了 meta 时只读 type: linear 的，不再全库读文件 */
+function collectMarkdownPaths(nodes: readonly TreeNode[], typedOnly: boolean, out: string[] = []): string[] {
   for (const n of nodes) {
     if (n.kind === "folder") {
       if (n.name === ".trash" || n.name === ".obsidian") continue;
-      if (n.children) collectMarkdownPaths(n.children, out);
+      if (n.children) collectMarkdownPaths(n.children, typedOnly, out);
     } else if (n.kind === "note" && n.path !== "Home.md") {
+      if (typedOnly && n.meta?.type?.toLowerCase() !== LINEAR_TYPE) continue;
       out.push(n.path);
     }
   }
@@ -163,7 +170,7 @@ export class BoardStore {
     try {
       const tree = await this.ctx.vault.tree();
       if (this.disposed) return;
-      const paths = collectMarkdownPaths(tree);
+      const paths = collectMarkdownPaths(tree, treeHasMeta(tree));
       const next = new Map<string, BoardEntity>();
       const CONCURRENCY = 12;
       let cursor = 0;
@@ -209,10 +216,11 @@ export class BoardStore {
     }
   }
 
-  /** 乐观更新任务 frontmatter 并无损写盘，失败自动回滚 */
+  /** 乐观更新任务属性并无损写盘，失败自动回滚 */
   async updateTask(
     path: string,
     patch: {
+      title?: string;
       phase?: string;
       priority?: Priority;
       project?: string;
@@ -227,6 +235,7 @@ export class BoardStore {
     const today = todayDateStr();
     const optimistic: TaskItem = {
       ...prev,
+      title: patch.title ?? prev.title,
       phase: patch.phase ?? prev.phase,
       priority: patch.priority ?? prev.priority,
       project: patch.project ?? prev.project,
@@ -241,9 +250,25 @@ export class BoardStore {
     this.bump();
 
     try {
-      const { raw } = await this.ctx.vault.readNote(path);
-      const nextRaw = patchFrontmatter(raw, { ...patch, updated: today });
-      await this.ctx.notes.saveContent(path, nextRaw);
+      await this.ctx.notes.patchProperties(path, { ...patch, updated: today });
+    } catch (e) {
+      this.byPath.set(path, prev);
+      this.error = e instanceof Error ? e.message : String(e);
+      this.bump();
+    }
+  }
+
+  /** 改笔记正文（抽屉 / 详情页里的「编辑」）：只换正文，属性区原样保留；
+   *  updated 与其它字段同一个写法（只到日），字段改动和正文改动不在文件里换来换去 */
+  async updateBody(path: string, body: string): Promise<void> {
+    const prev = this.byPath.get(path);
+    if (!prev) return;
+    const today = todayDateStr();
+    this.byPath.set(path, { ...prev, body, updated: today });
+    this.error = null;
+    this.bump();
+    try {
+      await this.ctx.notes.saveBody(path, body, today);
     } catch (e) {
       this.byPath.set(path, prev);
       this.error = e instanceof Error ? e.message : String(e);
@@ -268,9 +293,7 @@ export class BoardStore {
     this.error = null;
     this.bump();
     try {
-      const { raw } = await this.ctx.vault.readNote(path);
-      const nextRaw = patchFrontmatter(raw, { ...patch, updated: today });
-      await this.ctx.notes.saveContent(path, nextRaw);
+      await this.ctx.notes.patchProperties(path, { ...patch, updated: today });
     } catch (e) {
       this.byPath.set(path, prev);
       this.error = e instanceof Error ? e.message : String(e);
@@ -301,9 +324,7 @@ export class BoardStore {
     this.error = null;
     this.bump();
     try {
-      const { raw } = await this.ctx.vault.readNote(path);
-      const nextRaw = patchFrontmatter(raw, { ...patch, updated: today });
-      await this.ctx.notes.saveContent(path, nextRaw);
+      await this.ctx.notes.patchProperties(path, { ...patch, updated: today });
     } catch (e) {
       this.byPath.set(path, prev);
       this.error = e instanceof Error ? e.message : String(e);
@@ -325,10 +346,8 @@ export class BoardStore {
   }): Promise<string | null> {
     const folder = this.ctx.settings.get("folderTasks", "tasks").trim();
     const stem = `${input.id}-${input.title}`.slice(0, 72);
-    const path = await this.ctx.notes.create(stem, folder);
+    const path = await this.ctx.notes.create(stem, folder, buildTaskDraft(input));
     if (!path) return null;
-    const content = buildTaskMarkdown(input);
-    await this.ctx.notes.saveContent(path, content);
     await this.refreshOne(path);
     return path;
   }
@@ -342,10 +361,8 @@ export class BoardStore {
   }): Promise<string | null> {
     const folder = this.ctx.settings.get("folderReqs", "requirements").trim();
     const stem = `${input.id}-${input.title}`.slice(0, 72);
-    const path = await this.ctx.notes.create(stem, folder);
+    const path = await this.ctx.notes.create(stem, folder, buildRequirementDraft(input));
     if (!path) return null;
-    const content = buildRequirementMarkdown(input);
-    await this.ctx.notes.saveContent(path, content);
     await this.refreshOne(path);
     return path;
   }
@@ -358,10 +375,8 @@ export class BoardStore {
     checkCmd?: string;
   }): Promise<string | null> {
     const folder = this.ctx.settings.get("folderProjs", "projects").trim();
-    const path = await this.ctx.notes.create(input.name, folder);
+    const path = await this.ctx.notes.create(input.name, folder, buildProjectDraft(input));
     if (!path) return null;
-    const content = buildProjectMarkdown(input);
-    await this.ctx.notes.saveContent(path, content);
     await this.refreshOne(path);
     return path;
   }

@@ -4,6 +4,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AssetData,
   Backend,
+  FrontmatterIndex,
   NoteRaw,
   SavedScene,
   SearchHit,
@@ -24,6 +25,7 @@ export const tauriBackend: Backend = {
     return typeof dir === "string" ? dir : null;
   },
   tree: () => invoke<TreeNode[]>("tree"),
+  frontmatterIndex: () => invoke<FrontmatterIndex>("frontmatter_index"),
   listenVaultChanged: async (cb) => {
     const un = await listen("vault-changed", cb);
     return () => {

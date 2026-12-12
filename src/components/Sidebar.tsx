@@ -281,6 +281,7 @@ export default function Sidebar(props: Props) {
     },
     onArmDelete: armDelete,
     onNewCanvasIn: setNewCanvasIn,
+    onEditProperties: (p) => void plugins.ui.host.showProperties(p),
     onViewAsset: async (item) => {
       const parent = item.path.split("/").slice(0, -1).join("/");
       const siblings = collectImageAssets(tree, parent);

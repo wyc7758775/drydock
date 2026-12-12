@@ -7,6 +7,7 @@ import type {
   SidebarTabContribution,
   ViewContribution,
 } from "./api";
+import { HostUi } from "./host-ui";
 import { Registry } from "./registry";
 
 export interface SettingsSectionEntry extends SettingsSectionContribution {
@@ -38,6 +39,8 @@ export class UiRegistries {
   readonly sidebarTabs = new Registry<SidebarTabEntry>();
   readonly buttons = new Registry<ChromeButtonEntry>();
   readonly views = new Registry<ViewEntry>();
+  /** 界面层登记进来的宿主能力（目前：打开属性面板） */
+  readonly host = new HostUi();
 
   /** 某个落点上的常驻按钮（按登记顺序） */
   buttonsIn(zone: ChromeZone): readonly ChromeButtonEntry[] {

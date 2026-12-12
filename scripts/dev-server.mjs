@@ -90,6 +90,105 @@ function uniqueAbs(abs) {
   throw new Error("重名文件太多");
 }
 
+// ---------- 笔记属性（frontmatter）：读文件头，与桌面端 lib.rs 的规则一致 ----------
+const HEAD_BYTES = 32 * 1024;
+const noteHeadCache = new Map(); // 绝对路径 → { mtimeMs, size, head }：改动过的文件才重读文件头
+
+const unquote = (s) => s.trim().replace(/^["']+|["']+$/g, "");
+/** 本地日期的 ISO 写法（YYYY-MM-DD） */
+const localDate = (d = new Date()) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** 笔记开头的内容 → { entries, tags }：顶层键只认列 0 的 `key: value` 行，遇到闭合分隔线就停；
+ *  缩进的续行、注释行、序列项都不看（tags 的块序列另算） */
+function noteHeadFromText(text) {
+  const empty = { entries: [], tags: [] };
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  const lines = text.split("\n");
+  if ((lines[0] ?? "").trimEnd() !== "---") return empty;
+  const head = { entries: [], tags: [] };
+  let i = 1;
+  while (i < lines.length) {
+    const l = lines[i].replace(/\r$/, "").trimEnd();
+    i += 1;
+    if (l === "---" || l === "...") break;
+    if (/^\s/.test(l) || l.startsWith("#") || l.startsWith("-")) continue;
+    const ci = l.indexOf(":");
+    if (ci < 0) continue;
+    const key = unquote(l.slice(0, ci));
+    const val = unquote(l.slice(ci + 1));
+    head.entries.push([key, val]);
+    if (key !== "tags") continue;
+    if (val !== "") {
+      head.tags = val.replace(/^\[|\]$/g, "").split(",").map(unquote).filter(Boolean);
+      continue;
+    }
+    // 值是块序列：吃掉紧跟着的缩进行，只收 `- 标签` 这种纯文本项（对象项里带冒号，不算标签）
+    while (i < lines.length) {
+      const item = lines[i].replace(/\r$/, "").trimEnd();
+      if (item.trim() === "") {
+        i += 1;
+        continue;
+      }
+      if (!/^\s/.test(item)) break;
+      i += 1;
+      const m = /^\s*-\s+(.*)$/.exec(item);
+      const tag = m ? unquote(m[1]) : "";
+      if (tag && !tag.includes(":")) head.tags.push(tag);
+    }
+  }
+  return head;
+}
+
+/** 顶层键值里的 type / hidden：内核只认这两个键 */
+function metaOfEntries(entries) {
+  let type;
+  let hidden = false;
+  for (const [k, v] of entries) {
+    const val = v.toLowerCase();
+    if (k === "type") {
+      if (val) type = val;
+    } else if (k === "hidden" && val === "true") {
+      hidden = true;
+    }
+  }
+  return { ...(type ? { type } : {}), ...(hidden ? { hidden: true } : {}) };
+}
+
+/** 笔记开头的内容 → type / hidden（搜索也用它判断要不要跳过隐藏笔记） */
+function noteMetaFromHead(text) {
+  return metaOfEntries(noteHeadFromText(text).entries);
+}
+
+function noteHeadOf(abs) {
+  let st;
+  try {
+    st = fs.statSync(abs);
+  } catch {
+    return { entries: [], tags: [] };
+  }
+  const hit = noteHeadCache.get(abs);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.head;
+  let head = { entries: [], tags: [] };
+  try {
+    const fd = fs.openSync(abs, "r");
+    try {
+      const buf = Buffer.alloc(HEAD_BYTES);
+      head = noteHeadFromText(buf.subarray(0, fs.readSync(fd, buf, 0, HEAD_BYTES, 0)).toString("utf8"));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    head = { entries: [], tags: [] };
+  }
+  noteHeadCache.set(abs, { mtimeMs: st.mtimeMs, size: st.size, head });
+  return head;
+}
+
+function noteMeta(abs) {
+  return metaOfEntries(noteHeadOf(abs).entries);
+}
+
 function buildTree(dir, rel) {
   const out = [];
   let entries = [];
@@ -106,9 +205,14 @@ function buildTree(dir, rel) {
       folders.push({ name: e.name, path: childRel, kind: "folder", children: buildTree(path.join(dir, e.name), childRel) });
     } else {
       const ext = path.extname(e.name).toLowerCase();
-      const node = { name: e.name, path: childRel, kind: ext === ".md" ? "note" : ASSET_EXTS.has(ext) ? "asset" : "other" };
-      if (node.kind === "note") notes.push(node);
-      else if (node.kind === "asset") assets.push(node);
+      const kind = ext === ".md" ? "note" : ASSET_EXTS.has(ext) ? "asset" : "other";
+      const node = { name: e.name, path: childRel, kind };
+      if (kind === "note") {
+        const { type, hidden } = noteMeta(path.join(dir, e.name));
+        if (type || hidden) node.meta = { ...(type ? { type } : {}), ...(hidden ? { hidden: true } : {}) };
+      }
+      if (kind === "note") notes.push(node);
+      else if (kind === "asset") assets.push(node);
       else others.push(node);
     }
   }
@@ -228,10 +332,11 @@ const handlers = {
     const dir = folder ? resolveInside(folder) : VAULT;
     fs.mkdirSync(dir, { recursive: true });
     const abs = uniqueAbs(path.join(dir, name));
-    const created = new Date().toISOString();
+    // 属性里的日期统一写本地日期的 ISO 写法 "YYYY-MM-DD"（带引号存成字符串），与桌面端一致
+    const created = localDate();
     fs.writeFileSync(
       abs,
-      `---\ntags: []\ncreated: ${created}\nupdated: ${created}\n---\n\n`,
+      `---\ntags: []\ncreated: "${created}"\nupdated: "${created}"\n---\n\n`,
       "utf8"
     );
     return toPosix(path.relative(VAULT, abs));
@@ -308,6 +413,8 @@ const handlers = {
       } catch {
         continue;
       }
+      // 属性里写了 hidden 的笔记不进搜索结果（与文件树的显隐规则同源）
+      if (noteMetaFromHead(text).hidden) continue;
       const idx = text.toLowerCase().indexOf(needle);
       const title = path.basename(rel, ".md");
       if (idx === -1 && !title.toLowerCase().includes(needle)) continue;
@@ -322,6 +429,18 @@ const handlers = {
       if (hits.length >= 50) break;
     }
     return hits;
+  },
+  "frontmatter-index": async () => {
+    // 全库（不含隐藏笔记）的属性索引：属性名 / 标签 → 用到的笔记数。属性面板的两个下拉共用
+    const keys = {};
+    const tags = {};
+    for (const { abs } of walkNotes(VAULT, "")) {
+      const head = noteHeadOf(abs);
+      if (metaOfEntries(head.entries).hidden) continue;
+      for (const k of new Set(head.entries.map(([k]) => k))) keys[k] = (keys[k] ?? 0) + 1;
+      for (const t of new Set(head.tags)) tags[t] = (tags[t] ?? 0) + 1;
+    }
+    return { keys, tags };
   },
   "scene": async ({ path: rel }) => {
     try {

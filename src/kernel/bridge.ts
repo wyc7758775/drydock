@@ -6,10 +6,12 @@ import { backend } from "../backend";
 import type { AssetService } from "../application/asset-service";
 import type { FolderService } from "../application/folder-service";
 import type { NoteService } from "../application/note-service";
+import type { PropertyService } from "../application/property-service";
 import type { NoteDirectory } from "../domain/directory";
 import type { EventBus } from "../domain/events";
 import type { Lang, Preferences } from "../domain/preferences";
 import type { Workspace } from "../domain/workspace";
+import { hydrateCardImages, renderCardMarkdown } from "../lib/mdRender";
 import {
   CONTRIBUTION_ID_RE,
   type ChromeZone,
@@ -27,6 +29,8 @@ export interface BridgeServices {
   notes: NoteService;
   assets: AssetService;
   files: FolderService;
+  /** 笔记属性的唯一读写路径 */
+  properties: PropertyService;
   workspace: Workspace;
   /** 应用级偏好（跨仓库同一个），插件配置落在它的 plugins.<id> 下 */
   prefs: Preferences;
@@ -142,12 +146,17 @@ export class PluginBridge implements HostBackend {
         },
       },
       notes: {
-        create: (name, folder) => s.notes.create(name, folder),
+        create: (name, folder, init) => s.notes.create(name, folder, init),
         rename: (path, newTitle) => s.notes.rename(path, newTitle),
         trash: (path) => s.notes.trash(path),
         move: (path, toFolder) => s.notes.moveNote(path, toFolder),
         saveContent: (path, raw) => s.notes.saveContent(path, raw),
         importMarkdown: (fromPath, raw) => s.notes.importMarkdown(fromPath, raw),
+        getProperties: (path) => s.properties.read(path),
+        patchProperties: (path, patch) => s.properties.patch(path, patch),
+        saveBody: (path, body, updated) => s.properties.saveBody(path, body, updated),
+        propertyKeys: () => s.properties.knownKeys(),
+        tags: () => s.properties.knownTags(),
       },
       assets: {
         createScene: (folder) => s.notes.createScene(folder),
@@ -166,6 +175,7 @@ export class PluginBridge implements HostBackend {
       },
       directory: {
         all: () => s.directory.all(),
+        visible: () => s.directory.visible(),
         resolve: (name) => s.directory.resolve(name),
       },
       events: {
@@ -205,6 +215,9 @@ export class PluginBridge implements HostBackend {
             if (!this.ui.views.get(key)) s.workspace.clearView(key);
           });
         },
+        openProperties: (path) => this.ui.host.showProperties(path),
+        markdownToHtml: (body) => renderCardMarkdown(body),
+        hydrateMarkdown: (el) => hydrateCardImages(el),
       },
       i18n,
       log: {

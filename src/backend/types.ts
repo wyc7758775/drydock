@@ -6,11 +6,21 @@
 
 export type NodeKind = "folder" | "note" | "asset" | "other";
 
+/** 笔记的属性标记：后端读文件头得到，只看顶层的 type 与 hidden 两个键 */
+export interface NoteMeta {
+  /** 归属：哪个插件管这篇笔记 */
+  type?: string;
+  /** 不在文件树、搜索、[[ 候选里出现 */
+  hidden?: boolean;
+}
+
 export interface TreeNode {
   name: string;
   path: string;
   kind: NodeKind;
   children?: TreeNode[];
+  /** 仅笔记节点有 */
+  meta?: NoteMeta;
 }
 
 export interface NoteRaw {
@@ -55,6 +65,12 @@ export interface BrowseDir {
   folders: { name: string; path: string }[]; // path 为后端拼好的绝对路径
 }
 
+/** 全库笔记（不含隐藏笔记）的属性索引：属性名 / 标签 → 用到的笔记数 */
+export interface FrontmatterIndex {
+  keys: Record<string, number>;
+  tags: Record<string, number>;
+}
+
 export interface Backend {
   mode: "tauri" | "web";
   /** 仓库注册表（桌面端权威在应用配置目录 vaults.json；web 模式恒为 VAULT_DIR 单条） */
@@ -70,6 +86,8 @@ export interface Backend {
   /** 列出目录下的子文件夹（只 web 模式实现，供自绘选目录弹窗；桌面端走 pickFolder） */
   browse?(path: string): Promise<BrowseDir>;
   tree(): Promise<TreeNode[]>;
+  /** 全库笔记（不含隐藏笔记）的属性名与标签各用到多少篇；只读文件头，按 mtime + 大小缓存 */
+  frontmatterIndex(): Promise<FrontmatterIndex>;
   /** 订阅 vault 目录外部变化（桌面端为文件系统监听；web 模式空实现），返回取消函数 */
   listenVaultChanged(cb: () => void): Promise<() => void>;
   readNote(path: string): Promise<NoteRaw>;

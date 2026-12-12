@@ -37,7 +37,9 @@ try {
   });
   await import(pathToFileURL(outfile).href);
 } catch (e) {
-  console.error(`✗ 内核冒烟测试未通过：${e?.message ?? e}`);
+  // 直接写 stderr：entry.ts 为了静音宿主的预期报错把 console.error 换成了空函数，
+  // 用 console.error 报失败会一个字都看不到，只剩一个退出码
+  process.stderr.write(`✗ 内核冒烟测试未通过：${e?.stack ?? e?.message ?? e}\n`);
   process.exitCode = 1;
 } finally {
   fs.rmSync(outDir, { recursive: true, force: true });

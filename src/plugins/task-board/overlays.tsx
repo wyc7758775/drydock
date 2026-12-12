@@ -1,12 +1,12 @@
 // Linear 风格浮层与交互组件：自定义下拉（零原生 select）、Linear 开关、Display 面板、Filter 面板、
 // Issue Composer 快速新建弹窗、键盘优先状态/优先级命令面板、右侧 Properties 检查器。
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PluginContext } from "../../kernel/api";
 import {
   CheckIcon,
   ChevronDownIcon,
+  ComposeIcon,
   EntityStatusIcon,
-  ExternalIcon,
   GitBranchIcon,
   KanbanIcon,
   ListIcon,
@@ -374,7 +374,7 @@ export function ShortcutsPopover({ onClose, t }: { onClose: () => void; t: TFunc
     ["/", t("scSearch")],
     ["J K", t("scMove")],
     ["Space", t("scPeek")],
-    ["Enter", t("scOpen")],
+    ["Enter", t("scEnter")],
     ["S", t("scPhase")],
     ["P", t("scPriority")],
   ];
@@ -539,7 +539,6 @@ export function QuickCreateModal({
   requirements,
   tasks,
   store,
-  ctx,
   onClose,
   t,
 }: {
@@ -548,7 +547,6 @@ export function QuickCreateModal({
   requirements: readonly RequirementItem[];
   tasks: readonly TaskItem[];
   store: BoardStore;
-  ctx: PluginContext;
   onClose: () => void;
   t: TFunc;
 }) {
@@ -567,7 +565,6 @@ export function QuickCreateModal({
   const [repoPath, setRepoPath] = useState("");
   const [checkCmd, setCheckCmd] = useState("");
   const [showExtras, setShowExtras] = useState(false);
-  const [openAfter, setOpenAfter] = useState(false);
   const [busy, setBusy] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
 
@@ -623,9 +620,8 @@ export function QuickCreateModal({
     if (!cleanTitle || busy) return;
     setBusy(true);
     try {
-      let created: string | null = null;
       if (kind === "task") {
-        created = await store.createTask({
+        await store.createTask({
           id: customId.trim() || suggestedId,
           title: cleanTitle,
           project,
@@ -638,7 +634,7 @@ export function QuickCreateModal({
           linkUrl: linkUrl.trim() || undefined,
         });
       } else if (kind === "requirement") {
-        created = await store.createRequirement({
+        await store.createRequirement({
           id: customId.trim() || suggestedId,
           title: cleanTitle,
           project,
@@ -650,7 +646,7 @@ export function QuickCreateModal({
           customId.trim().toUpperCase() ||
           cleanTitle.replace(/[^A-Za-z0-9]/g, "").slice(0, 6).toUpperCase() ||
           nextSequentialId("PRJ", projects.map((p) => p.id));
-        created = await store.createProject({
+        await store.createProject({
           id: pid,
           name: cleanTitle,
           summary: summary.trim(),
@@ -659,7 +655,6 @@ export function QuickCreateModal({
         });
       }
       onClose();
-      if (created && openAfter) ctx.workspace.openTab(created, { newTab: true });
     } finally {
       setBusy(false);
     }
@@ -865,10 +860,6 @@ export function QuickCreateModal({
         </div>
 
         <div className="tb-modal-foot">
-          <div className="tb-inline-check" onClick={() => setOpenAfter((v) => !v)}>
-            <LinearSwitch checked={openAfter} onChange={setOpenAfter} label={t("formOpenAfter")} />
-            <span>{t("formOpenAfter")}</span>
-          </div>
           <div className="tb-modal-actions">
             <button type="button" className="tb-btn-subtle" onClick={onClose}>
               {t("btnCancel")}
@@ -993,6 +984,101 @@ export function QuickPickerModal({
   );
 }
 
+/* ---------- 笔记正文：Linear 里不开笔记，正文就在这里看、在这里改 ---------- */
+
+export function NoteBody({
+  ctx,
+  body,
+  onSave,
+  t,
+  compact = false,
+}: {
+  ctx: PluginContext;
+  body: string;
+  onSave: (body: string) => Promise<void>;
+  t: TFunc;
+  /** 窄容器（项目上下文侧栏）：默认收起，点开才展开 */
+  compact?: boolean;
+}) {
+  const [open, setOpen] = useState(!compact);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const hostRef = useRef<HTMLDivElement>(null);
+  const html = useMemo(() => (body.trim() ? ctx.ui.markdownToHtml(body) : ""), [body, ctx]);
+
+  // 渲染器输出的是占位符：挂进 DOM 后把 vault 图片 / 语音换成真实资源
+  useEffect(() => {
+    if (hostRef.current && html) void ctx.ui.hydrateMarkdown(hostRef.current);
+  }, [html, ctx]);
+
+  const save = async () => {
+    if (draft !== body) await onSave(draft);
+    setEditing(false);
+  };
+
+  return (
+    <div className={`tb-note-body${compact ? " is-compact" : ""}${open ? " is-open" : ""}`}>
+      <div className="tb-drawer-sec-head tb-note-body-head">
+        <button type="button" className="tb-note-body-toggle" onClick={() => setOpen((v) => !v)}>
+          <span>{t("bodyLabel")}</span>
+          <ChevronDownIcon />
+        </button>
+        {open && !editing && body.trim() !== "" && (
+          <button
+            type="button"
+            className="tb-icon-btn"
+            title={t("bodyEdit")}
+            onClick={() => {
+              setDraft(body);
+              setEditing(true);
+            }}
+          >
+            <ComposeIcon />
+          </button>
+        )}
+      </div>
+      {open &&
+        (editing ? (
+          <div className="tb-note-body-edit">
+            <textarea
+              className="tb-input tb-body-textarea"
+              value={draft}
+              spellCheck={false}
+              autoFocus
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setEditing(false);
+                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void save();
+              }}
+            />
+            <div className="tb-note-body-actions">
+              <button type="button" className="tb-btn-brand tb-btn-xs" onClick={() => void save()}>
+                {t("bodySave")}
+              </button>
+              <button type="button" className="tb-btn-subtle tb-btn-xs" onClick={() => setEditing(false)}>
+                {t("btnCancel")}
+              </button>
+              <span className="tb-note-body-hint">{t("bodySaveHint")}</span>
+            </div>
+          </div>
+        ) : body.trim() ? (
+          <div ref={hostRef} className="tb-md" dangerouslySetInnerHTML={{ __html: html }} />
+        ) : (
+          <button
+            type="button"
+            className="tb-body-empty"
+            onClick={() => {
+              setDraft(body);
+              setEditing(true);
+            }}
+          >
+            {t("bodyEmpty")}
+          </button>
+        ))}
+    </div>
+  );
+}
+
 /* ---------- Linear 右侧 Properties 属性检查器（Space / ⋯） ---------- */
 
 export function PeekDrawer({
@@ -1000,7 +1086,7 @@ export function PeekDrawer({
   projects,
   requirements,
   store,
-  onOpenNote,
+  ctx,
   onClose,
   closing = false,
   onClosed,
@@ -1010,7 +1096,7 @@ export function PeekDrawer({
   projects: readonly ProjectItem[];
   requirements: readonly RequirementItem[];
   store: BoardStore;
-  onOpenNote: (path: string) => void;
+  ctx: PluginContext;
   onClose: () => void;
   /** 正在收起：宽度过渡到 0 后由 onClosed 卸载 */
   closing?: boolean;
@@ -1020,13 +1106,23 @@ export function PeekDrawer({
   const [blockedDraft, setBlockedDraft] = useState(task.blocked);
   const [nextDraft, setNextDraft] = useState(task.nextStep);
   const [copiedId, setCopiedId] = useState(false);
+  // 标题就地改名（Linear：点标题直接改）；改的是属性区的 title，卡片立刻跟随
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
   const [prevPath, setPrevPath] = useState(task.path);
   if (prevPath !== task.path) {
     setPrevPath(task.path);
     setBlockedDraft(task.blocked);
     setNextDraft(task.nextStep);
     setCopiedId(false);
+    setEditingTitle(false);
   }
+
+  const commitTitle = () => {
+    setEditingTitle(false);
+    const next = titleDraft.trim();
+    if (next && next !== task.title) void store.updateTask(task.path, { title: next });
+  };
 
   const proj = matchProject(task.project, projects);
   const req = matchRequirement(task.requirement, requirements);
@@ -1091,10 +1187,6 @@ export function PeekDrawer({
           <span className="tb-id">{copiedId ? t("btnCopied") : task.id}</span>
         </button>
         <div className="tb-drawer-actions">
-          <button type="button" className="tb-btn-subtle tb-btn-xs" onClick={() => onOpenNote(task.path)}>
-            <span>{t("btnOpenNote")}</span>
-            <ExternalIcon />
-          </button>
           <button type="button" className="tb-icon-btn" onClick={onClose} title={t("btnClose")}>
             ✕
           </button>
@@ -1102,7 +1194,37 @@ export function PeekDrawer({
       </div>
 
       <div className="tb-drawer-body">
-        <h3 className="tb-drawer-title">{task.title}</h3>
+        {editingTitle ? (
+          <input
+            className="tb-drawer-title-input"
+            value={titleDraft}
+            autoFocus
+            spellCheck={false}
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onBlur={commitTitle}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setEditingTitle(false);
+              }
+            }}
+          />
+        ) : (
+          <h3
+            className="tb-drawer-title is-editable"
+            title={t("titleEditTip")}
+            onClick={() => {
+              setTitleDraft(task.title);
+              setEditingTitle(true);
+            }}
+          >
+            {task.title}
+          </h3>
+        )}
+
+        {/* 正文：Linear 的 issue 描述位。默认渲染只读，点「编辑」直接改源码 */}
+        <NoteBody ctx={ctx} body={task.body} onSave={(next) => store.updateBody(task.path, next)} t={t} />
 
         {/* Linear 原生无框双列属性列表 */}
         <div className="tb-prop-section">
@@ -1244,13 +1366,6 @@ export function PeekDrawer({
             </div>
           </div>
         )}
-
-        <div className="tb-drawer-sep" />
-
-        <div className="tb-drawer-sec">
-          <div className="tb-drawer-sec-head">{t("bodyPreviewLabel")}</div>
-          <pre className="tb-body-preview">{task.bodyPreview || t("noBodyPreview")}</pre>
-        </div>
       </div>
     </aside>
   );

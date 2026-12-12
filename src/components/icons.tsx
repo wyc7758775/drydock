@@ -275,6 +275,12 @@ export const I = {  chevron: (
       <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   ),
+  calendar: (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <rect x="2.25" y="3.5" width="11.5" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M5.5 2.25v2.5M10.5 2.25v2.5M2.5 6.5h11" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+    </svg>
+  ),
 };
 
 /**

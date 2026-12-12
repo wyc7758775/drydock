@@ -54,6 +54,12 @@ export interface NoteContentSaved {
   type: "noteContentSaved";
   path: string;
 }
+/** 笔记的 hidden 属性变了：文件树 / 搜索 / [[ 候选据此后退或恢复显示这篇笔记 */
+export interface NoteVisibilityChanged {
+  type: "noteVisibilityChanged";
+  path: string;
+  hidden: boolean;
+}
 export interface NotePublished {
   type: "notePublished";
   path: string;
@@ -101,6 +107,7 @@ export type DomainEvent =
   | FolderTrashed
   | NoteTrashed
   | NoteContentSaved
+  | NoteVisibilityChanged
   | NotePublished
   | SaveRequested
   | PaneOpened

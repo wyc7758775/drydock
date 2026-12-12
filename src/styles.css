@@ -7440,12 +7440,6 @@ html[data-theme="dark"] {
   text-align: right;
   padding-right: 30px;
 }
-.tb-row-open {
-  opacity: 0;
-}
-.tb-table-row:hover .tb-row-open {
-  opacity: 1;
-}
 
 .tb-prog {
   display: inline-flex;
@@ -8418,6 +8412,30 @@ html[data-theme="dark"] {
   letter-spacing: -0.015em;
   color: var(--tb-text);
 }
+/* 点标题就地改名（Linear 同款）：悬停给一圈浅底提示可点 */
+.tb-drawer-title.is-editable {
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: text;
+  transition: background 120ms var(--tb-ease);
+}
+.tb-drawer-title.is-editable:hover {
+  background: var(--tb-hover);
+}
+.tb-drawer-title-input {
+  margin: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--tb-border-strong);
+  border-radius: 6px;
+  background: var(--tb-drawer-bg);
+  color: var(--tb-text);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.42;
+  letter-spacing: -0.015em;
+  outline: none;
+}
 
 .tb-prop-section {
   display: flex;
@@ -8532,18 +8550,151 @@ html[data-theme="dark"] {
 .tb-link-item:hover {
   text-decoration: underline;
 }
-.tb-body-preview {
-  margin: 0;
-  padding: 10px 11px;
+/* ---------- 正文（Linear 的描述位）：默认渲染只读，「编辑」切成源码直接改 ---------- */
+.tb-note-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tb-note-body-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+}
+.tb-note-body-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tb-note-body-toggle svg {
+  transition: transform 160ms var(--tb-ease);
+}
+.tb-note-body.is-open .tb-note-body-toggle svg {
+  transform: rotate(180deg);
+}
+.tb-md {
+  padding: 10px 12px;
   border: 1px solid var(--tb-border);
   border-radius: 7px;
   background: var(--tb-surface);
   color: var(--tb-text-soft);
-  font-family: var(--font-ui);
-  font-size: 0.8rem;
-  line-height: 1.55;
-  white-space: pre-wrap;
+  font-size: 0.82rem;
+  line-height: 1.6;
   word-break: break-word;
+}
+.tb-md > :first-child {
+  margin-top: 0;
+}
+.tb-md > :last-child {
+  margin-bottom: 0;
+}
+.tb-md h1,
+.tb-md h2,
+.tb-md h3,
+.tb-md h4 {
+  margin: 14px 0 6px;
+  color: var(--tb-text);
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.tb-md p,
+.tb-md ul,
+.tb-md ol,
+.tb-md pre,
+.tb-md blockquote,
+.tb-md table {
+  margin: 0 0 8px;
+}
+.tb-md ul,
+.tb-md ol {
+  padding-left: 1.25rem;
+}
+.tb-md li {
+  margin: 2px 0;
+}
+.tb-md code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--tb-hover);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+.tb-md pre {
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--tb-hover);
+  overflow-x: auto;
+  white-space: pre;
+}
+.tb-md pre code {
+  padding: 0;
+  background: none;
+}
+.tb-md blockquote {
+  padding-left: 10px;
+  border-left: 2px solid var(--tb-border-strong);
+  color: var(--tb-text-faint);
+}
+.tb-md a {
+  color: var(--tb-brand);
+  text-decoration: underline;
+}
+.tb-md img {
+  max-width: 100%;
+  border-radius: 6px;
+}
+.tb-md hr {
+  margin: 12px 0;
+  border: none;
+  border-top: 1px solid var(--tb-border);
+}
+.tb-md .cv-task {
+  margin-right: 6px;
+}
+.tb-body-textarea {
+  height: auto;
+  min-height: 220px;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.55;
+  resize: vertical;
+}
+.tb-note-body-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tb-note-body-hint {
+  margin-left: auto;
+  font-size: 0.72rem;
+  color: var(--tb-text-faint);
+}
+.tb-body-empty {
+  padding: 10px 12px;
+  border: 1px dashed var(--tb-border);
+  border-radius: 7px;
+  background: none;
+  color: var(--tb-text-faint);
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: text;
+  transition:
+    border-color 120ms var(--tb-ease),
+    color 120ms var(--tb-ease);
+}
+.tb-body-empty:hover {
+  border-color: var(--tb-border-strong);
+  color: var(--tb-text-soft);
 }
 
 /* ---------- 空状态 & 插件设置分区 ---------- */
@@ -8704,5 +8855,301 @@ html[data-theme="dark"] {
   .tb-root *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- 笔记属性面板（props-*）：编辑器菜单 / 文件树右键 / 插件共用的那一个 ---------- */
+.props-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  background: rgb(0 0 0 / 0.14);
+  animation: props-fade-in 160ms ease-out both;
+}
+.props-mask.is-closing {
+  animation: props-fade-out 160ms ease-in both;
+  pointer-events: none;
+}
+.props-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  width: min(420px, 94vw);
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  animation: props-slide-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.props-drawer.is-closing {
+  animation: props-slide-out 200ms ease-in both;
+}
+@keyframes props-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes props-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes props-slide-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes props-slide-out {
+  from {
+    transform: none;
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+.props-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.props-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.props-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-faint);
+}
+.props-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.props-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 16px 20px;
+}
+.props-error {
+  padding: 8px 16px;
+  font-size: 0.78rem;
+  color: rgb(220 38 38 / 0.9);
+}
+.props-empty {
+  padding: 18px 0;
+}
+.props-row {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr) 26px;
+  align-items: start;
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.props-row-new {
+  margin-top: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 26px;
+  border-bottom: none;
+}
+.props-key {
+  padding: 7px 0;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+  word-break: break-all;
+}
+.props-input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.85rem;
+  outline: none;
+}
+.props-input::placeholder {
+  color: var(--ink-faint);
+}
+.props-input:hover {
+  background: var(--surface-hover);
+}
+.props-input:focus {
+  border-color: var(--line-strong);
+  background: var(--paper);
+}
+textarea.props-input {
+  resize: vertical;
+  min-height: 84px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+.props-source {
+  min-height: 280px;
+}
+.props-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0;
+  font-size: 0.85rem;
+  color: var(--ink);
+}
+.props-del {
+  margin-top: 3px;
+}
+.props-hint {
+  grid-column: 2 / -1;
+  padding-bottom: 6px;
+  font-size: 0.72rem;
+  color: var(--ink-faint);
+}
+/* 值一格：输入框 + 日历按钮（日期值 / 新加属性那行才有） */
+.props-value {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.props-value .props-input {
+  flex: 1;
+  min-width: 0;
+}
+.props-cal {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+.props-row:hover .props-cal,
+.props-value:focus-within .props-cal,
+.props-cal:hover {
+  opacity: 1;
+}
+.props-combo {
+  min-width: 0;
+}
+/* 挂在 body 上的浮层（属性名下拉 / 日期选择器）：要盖过面板的遮罩 */
+.props-pop {
+  position: fixed;
+  z-index: 160;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.props-pop.is-bare {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.props-pop .wf-picker {
+  position: static;
+}
+.props-combo-list {
+  max-height: 280px;
+  padding: 4px;
+  overflow-y: auto;
+}
+.props-combo-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  color: var(--ink);
+  text-align: left;
+}
+.props-combo-item.is-hi {
+  background: var(--surface-hover);
+}
+.props-combo-key {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.props-combo-count {
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  color: var(--ink-faint);
+}
+.props-combo-create {
+  color: var(--ink-soft);
+}
+/* 标签多选：可删的标签块 + 行内输入框 */
+.props-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.props-tags .props-combo {
+  flex: 1;
+  min-width: 110px;
+}
+.props-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  max-width: 100%;
+  padding: 2px 4px 2px 9px;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  font-size: 0.8rem;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.props-tag-x {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: var(--ink-faint);
+}
+.props-tag-x:hover {
+  background: var(--line);
+  color: var(--ink);
+}
+.props-tag-input {
+  padding-left: 4px;
+}
+/* 新加属性那行的标签多选：占满值一格和加号一格 */
+.props-row-tags {
+  grid-column: 2 / -1;
+  min-width: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .props-mask,
+  .props-drawer {
+    animation-duration: 0.01ms !important;
   }
 }

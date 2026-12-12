@@ -39,15 +39,20 @@
 ```
 src/domain/        领域层：聚合（note.ts / directory.ts / session.ts / vault.ts / workspace.ts / preferences.ts）
                    + 事件契约（events.ts，类型化 EventBus）
+                   + 可见性推导（visibility.ts：由笔记的 hidden 属性算出文件树显示什么，纯函数）
                    规则：无 IO——不 import backend / application / kernel / UI（lint 闸门）；
                    需要外部数据时由调用方注入（如 NoteDirectory.init(loadTree)）
 src/application/   应用层：note-service / asset-service / folder-service / vault-service
-                   / preferences-service / voice-service
+                   / preferences-service / voice-service / property-service
+                   property-service = 笔记属性（frontmatter）的唯一读写路径：
+                   patch 只改点名的键（无损）、saveBody 只换正文、knownKeys / knownTags 给全库属性索引
                    编排 IO（磁盘/Tauri IPC），调领域层改状态、发事件
 src/kernel/        内核：组合根 composition.ts（全应用唯一装配点）
                    + 插件宿主 plugin-host（注册 / 启用停用 / 崩溃隔离 / 逆序释放）
                    + 桥接层契约 api.ts（插件唯一允许 import 的模块，带 hostApi 版本号）
-                   + 入口注册表（设置分区 / 侧栏页签 / 常驻按钮）
+                   + 入口注册表（设置分区 / 侧栏页签 / 常驻按钮 / 主区视图）
+                   + 宿主能力出口：ctx.notes.getProperties / patchProperties / saveBody / propertyKeys / tags、
+                     ctx.ui.openProperties、ctx.ui.markdownToHtml
                    规则：不 import src/plugins、不 import UI（components / i18n / App）——内核不认识任何插件
 src/plugins/       插件层：只 import 桥接层 api.ts；零 IO，读写一律经 ctx.vault / notes / assets / files
                    插件配置落 preferences.plugins.<id>，不写别人的 key
@@ -76,6 +81,31 @@ src/components/ 等 UI 层 = 投影消费方：订阅事件、渲染，不持有
 10. **插件只认桥接层**（`src/kernel/api.ts`，带 `hostApi` 版本号）。插件不 import 领域 / 应用 / 后端 / 界面，
     读写一律经 `ctx`；内核不认识任何具体插件——插件清单由应用入口交给 `createDomain({ plugins })`。
     契约和事件一样是签过字的：可以加方法、加字段，禁止改名、删除、改语义。
+
+## 笔记属性约定（内核级，任何笔记和插件都能用）
+
+- **属性的唯一权威是笔记开头的 frontmatter。** 改属性一律走 `property-service`
+  （界面经 `useDomain().properties`，插件经 `ctx.notes.patchProperties`），
+  不许各自把整块 YAML 重新 dump 回写——那会丢注释、引号和日期格式。
+- **编辑器只拥有正文。** 编辑器保存走 `saveBody`，属性区逐字节保留（只刷新 `updated`）。
+  属性的修改来自属性面板、看板插件或外部工具，编辑器不缓存、不回写。
+  没有未保存的改动就不写盘（`Editor.tsx` 的 `dirtyRef`）：菜单动作常拿「先保存一下」当保险，
+  无条件写会把没动过的笔记的 `updated` 刷成今天。
+- **内核只认识两个键：** `type`（归属：哪个插件管这篇笔记）与 `hidden`
+  （不在文件树、搜索、`[[` 候选里出现）。其余键（如看板的 `kind`）归插件自己，内核不看。
+- **隐藏是推导不是存储。** 后端读文件头给树节点标 `meta: { type, hidden }`，
+  `domain/visibility.ts` 据此过滤；文件夹里所有内容都隐藏时，文件夹本身也隐藏。
+  改了 `hidden` 必须让树重读：写入走 `saveContent` → `noteContentSaved` → 树刷新，链路既有。
+- **全库属性索引是投影。** 后端读各篇文件头算出「属性名 / 标签 → 用到的笔记数」
+  （`backend.frontmatterIndex`，按 mtime + 大小缓存，隐藏笔记不计）。
+  属性面板的「加属性」下拉和标签多选吃它，插件经 `ctx.notes.propertyKeys` / `ctx.notes.tags`。
+  它随时能从全库文件头重算，所以不留常驻副本（属性服务只共用片刻内的同一次请求）。
+- **日期统一写本地日期的 ISO 写法 `YYYY-MM-DD`**（`lib/frontmatter.ts` 的 `isoDate`，带引号存成字符串）。
+  不带引号会被 YAML 读成 UTC 零点的时间戳，负时区里差一天。应用自己写的 `created` / `updated` 也用它；
+  老笔记里的长时间戳不主动改，面板里按本地日期显示、一改就变成这个写法。
+- **`tags` 是纯文本标签清单。** 面板里用多选下拉编辑（候选来自全库标签索引），存成 YAML 块序列。
+- **属性面板只有两处界面入口**：编辑器「⋯」菜单、文件树右键；插件经 `ctx.ui.openProperties` 开同一个面板。
+  Linear 看板不露属性入口（用户定的：看板里不看属性、不开笔记，看板自己的字段在抽屉里改）。
 
 ## AI 会话纪律（防止边界被"就这一次"啃掉）
 

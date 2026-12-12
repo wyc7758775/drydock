@@ -61,6 +61,8 @@ export interface TreeHandlers {
   onDownloadAsset: (item: TreeNode) => void;
   /** 在指定文件夹里新建白板（弹行内命名输入；null = 取消） */
   onNewCanvasIn: (folder: string | null) => void;
+  /** 打开这篇笔记的属性面板（不必先在编辑器里打开它） */
+  onEditProperties: (path: string) => void;
 }
 
 const IMG_RE = /\.(png|jpe?g|gif|webp|svg)$/i;
@@ -306,6 +308,7 @@ function TreeRow({
             { label: t("open"), onClick: () => h.onOpenNote(item.path) },
             { label: t("openInNewTab"), onClick: () => h.onOpenNote(item.path, { newTab: true }) },
             { label: t("openInNewPane"), onClick: () => h.onOpenNote(item.path, { newPane: true }) },
+            { label: t("noteProperties"), onClick: () => h.onEditProperties(item.path) },
             {
               label: IS_MAC ? t("revealInFinder") : t("revealInExplorer"),
               onClick: () =>

@@ -11,4 +11,14 @@ function detect(): Backend {
 }
 
 export const backend: Backend = detect();
-export type { Backend, TreeNode, NoteRaw, SearchHit, VaultInfo, VaultList, BrowseDir, NodeKind } from "./types";
+export type {
+  Backend,
+  FrontmatterIndex,
+  TreeNode,
+  NoteRaw,
+  SearchHit,
+  VaultInfo,
+  VaultList,
+  BrowseDir,
+  NodeKind,
+} from "./types";

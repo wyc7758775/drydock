@@ -5,6 +5,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -614,6 +615,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_vaults, open_vault, create_vault, remove_vault, tree, read_note, write_note,
             create_note, create_folder, rename_path, move_path, delete_path, reveal_path, search,
+            frontmatter_index,
             read_scene, save_scene, save_asset, import_file, read_asset, save_text_file,
             save_binary_file, create_canvas, check_hot_update, apply_hot_update, clear_hot_update,
             hot_update_state
@@ -699,6 +701,221 @@ fn kind_of(name: &str) -> &'static str {
     }
 }
 
+// ---------- 笔记属性（frontmatter）：读文件头，不解析整篇 YAML ----------
+
+/// 笔记文件头的摘要：列 0 的顶层键值 + `tags:` 下面的标签
+#[derive(Clone, Default)]
+struct NoteHead {
+    /// 键去了引号，值去了首尾空白与引号
+    entries: Vec<(String, String)>,
+    /// 块序列或行内 `[a, b]` 里的标签，去了引号
+    tags: Vec<String>,
+}
+/// 文件头缓存：绝对路径 → (mtime 纳秒, 大小, 文件头摘要)。只有改动过的文件才重读文件头
+type HeadCache = HashMap<PathBuf, (u64, u64, NoteHead)>;
+static NOTE_HEADS: Mutex<Option<HeadCache>> = Mutex::new(None);
+/// 读取文件头的字节数：属性区在文件最前面，超出这个长度还没闭合的极罕见
+const HEAD_BYTES: usize = 32 * 1024;
+
+/// `tags: [a, "b"]` 的行内写法 → 标签清单
+fn inline_tags(val: &str) -> Vec<String> {
+    let inner = val.trim_start_matches('[').trim_end_matches(']');
+    inner
+        .split(',')
+        .map(|s| s.trim().trim_matches(|c| c == '"' || c == '\'').to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// 从笔记开头的内容里取属性区摘要，遇到闭合分隔线就停。
+/// 顶层键只认列 0 的 `key: value` 行：缩进的续行、注释行、序列项都不看（tags 的块序列另算）
+fn note_head_from_text(text: &str) -> NoteHead {
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let mut opener = text.lines();
+    if !opener.next().map(str::trim_end).is_some_and(|l| l == "---") {
+        return NoteHead::default();
+    }
+    let lines: Vec<&str> = opener.collect();
+    let mut head = NoteHead::default();
+    let mut i = 0;
+    while i < lines.len() {
+        let l = lines[i].trim_end();
+        i += 1;
+        if l == "---" || l == "..." {
+            break;
+        }
+        if l.starts_with(char::is_whitespace) || l.starts_with('#') || l.starts_with('-') {
+            continue;
+        }
+        let Some((k, v)) = l.split_once(':') else { continue };
+        let key = k.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+        let val = v.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+        head.entries.push((key.clone(), val.clone()));
+        if key != "tags" {
+            continue;
+        }
+        if !val.is_empty() {
+            head.tags = inline_tags(&val);
+            continue;
+        }
+        // 值是块序列：吃掉紧跟着的缩进行，只收 `- 标签` 这种纯文本项（对象项里带冒号，不算标签）
+        while i < lines.len() {
+            let item = lines[i].trim_end();
+            if item.trim().is_empty() {
+                i += 1;
+                continue;
+            }
+            if !item.starts_with(char::is_whitespace) {
+                break;
+            }
+            i += 1;
+            if let Some(rest) = item.trim().strip_prefix("- ") {
+                let tag = rest.trim().trim_matches(|c| c == '"' || c == '\'');
+                if !tag.is_empty() && !tag.contains(':') {
+                    head.tags.push(tag.to_string());
+                }
+            }
+        }
+    }
+    head
+}
+
+/// 顶层键值里的 type / hidden：内核只认这两个键
+fn meta_of_entries(entries: &[(String, String)]) -> (Option<String>, bool) {
+    let mut note_type = None;
+    let mut hidden = false;
+    for (k, v) in entries {
+        let val = v.to_ascii_lowercase();
+        if k == "type" {
+            if !val.is_empty() {
+                note_type = Some(val);
+            }
+        } else if k == "hidden" && val == "true" {
+            hidden = true;
+        }
+    }
+    (note_type, hidden)
+}
+
+/// 笔记开头的内容 → type / hidden（搜索也用它判断要不要跳过隐藏笔记）
+fn note_meta_from_head(text: &str) -> (Option<String>, bool) {
+    meta_of_entries(&note_head_from_text(text).entries)
+}
+
+fn read_head(abs: &Path) -> NoteHead {
+    let mut buf = vec![0u8; HEAD_BYTES];
+    let Ok(mut f) = fs::File::open(abs) else {
+        return NoteHead::default();
+    };
+    let n = std::io::Read::read(&mut f, &mut buf).unwrap_or(0);
+    buf.truncate(n);
+    note_head_from_text(&String::from_utf8_lossy(&buf))
+}
+
+/// 一篇笔记的文件头摘要，带缓存：文件的 mtime 与大小都没变就不重读文件头
+fn note_head_of(abs: &Path) -> NoteHead {
+    let Ok(md) = fs::metadata(abs) else {
+        return NoteHead::default();
+    };
+    let stamp = md
+        .modified()
+        .ok()
+        .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as u64);
+    let len = md.len();
+    if let Some(mtime) = stamp {
+        if let Ok(guard) = NOTE_HEADS.lock() {
+            if let Some((t, l, head)) = guard.as_ref().and_then(|m| m.get(abs)) {
+                if *t == mtime && *l == len {
+                    return head.clone();
+                }
+            }
+        }
+    }
+    let got = read_head(abs);
+    if let (Some(mtime), Ok(mut guard)) = (stamp, NOTE_HEADS.lock()) {
+        guard
+            .get_or_insert_with(HashMap::new)
+            .insert(abs.to_path_buf(), (mtime, len, got.clone()));
+    }
+    got
+}
+
+/// 一篇笔记的 type / hidden（文件树节点用）
+fn note_meta(abs: &Path) -> (Option<String>, bool) {
+    meta_of_entries(&note_head_of(abs).entries)
+}
+
+#[cfg(test)]
+mod note_meta_tests {
+    use super::{NoteHead, note_head_from_text, note_meta_from_head};
+
+    #[test]
+    fn reads_top_level_type_and_hidden() {
+        let md = "---\ntype: linear\nkind: task\nhidden: true\n---\n正文";
+        assert_eq!(note_meta_from_head(md), (Some("linear".to_string()), true));
+        assert_eq!(
+            note_meta_from_head("\u{FEFF}---\r\ntype: Linear\r\nhidden: \"TRUE\"\r\n...\r\n"),
+            (Some("linear".to_string()), true)
+        );
+    }
+
+    #[test]
+    fn ignores_nested_indented_and_unrelated_lines() {
+        let md = "---\n# hidden: true\nmr:\n  hidden: true\nowner:\n  type: task\nhidden: false\nurl: https://x/?type=a\n---\n";
+        assert_eq!(note_meta_from_head(md), (None, false));
+    }
+
+    #[test]
+    fn stops_at_closing_delimiter_and_handles_no_frontmatter() {
+        let md = "---\nhidden: true\n---\ntype: task\nhidden: true\n";
+        assert_eq!(note_meta_from_head(md), (None, true));
+        assert_eq!(note_meta_from_head("# 标题\n---\ntype: linear\n"), (None, false));
+        assert_eq!(note_meta_from_head(""), (None, false));
+    }
+
+    #[test]
+    fn lists_every_top_level_key_in_order() {
+        let md = "---\ntags:\n\"due date\": '2026-12-11'\n- a: b\nnested:\n  k: v\n---\n";
+        let keys: Vec<String> = note_head_from_text(md).entries.into_iter().map(|(k, _)| k).collect();
+        assert_eq!(keys, vec!["tags", "due date", "nested"]);
+        assert!(note_head_from_text("no frontmatter\nkey: v\n").entries.is_empty());
+    }
+
+    #[test]
+    fn collects_tags_from_block_and_inline_lists() {
+        let block = "---\ntags:\n  - mermaid\n  - \"前端 DDD\"\n  # 注释\nother: 1\n---\n";
+        assert_eq!(note_head_from_text(block).tags, vec!["mermaid", "前端 DDD"]);
+        let inline = "---\ntags: [a, 'b c', \"d\"]\n---\n";
+        assert_eq!(note_head_from_text(inline).tags, vec!["a", "b c", "d"]);
+        // 对象项、空列表都不产生标签；块序列到下一个顶层键为止
+        let objects = "---\ntags:\n  - kind: doc\n  - x\nlinks:\n  - 不算\n---\n";
+        assert_eq!(note_head_from_text(objects).tags, vec!["x"]);
+        assert!(note_head_from_text("---\ntags: []\n---\n").tags.is_empty());
+    }
+
+    #[test]
+    fn index_counts_notes_per_name_and_skips_hidden_ones() {
+        use super::index_heads;
+        let heads: Vec<NoteHead> = [
+            "---\ntags:\n  - a\n  - a\nstatus: todo\n",
+            "---\ntags: [a, b]\nstatus: doing\ndup: 1\ndup: 2\n",
+            "---\ntags: [secret]\nphase: x\nhidden: true\n",
+            "正文，没有属性区",
+        ]
+        .into_iter()
+        .map(note_head_from_text)
+        .collect();
+        let (keys, tags) = index_heads(&heads);
+        assert_eq!(keys.get("status"), Some(&2));
+        assert_eq!(keys.get("dup"), Some(&1));
+        assert!(!keys.contains_key("phase"), "隐藏笔记的属性名不进索引");
+        assert_eq!(tags.get("a"), Some(&2));
+        assert_eq!(tags.get("b"), Some(&1));
+        assert!(!tags.contains_key("secret"), "隐藏笔记的标签不进索引");
+    }
+}
+
 fn build_tree(dir: &Path, rel: &str, out: &mut Vec<Value>) {
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
@@ -727,8 +944,22 @@ fn build_tree(dir: &Path, rel: &str, out: &mut Vec<Value>) {
             build_tree(&e.path(), &child_rel, &mut children);
             folders.push(json!({"name": name, "path": child_rel, "kind": "folder", "children": children}));
         } else {
-            let node = json!({"name": name, "path": child_rel, "kind": kind_of(&name)});
-            match kind_of(&name) {
+            let node_kind = kind_of(&name);
+            let mut node = json!({"name": name, "path": child_rel, "kind": node_kind});
+            if node_kind == "note" {
+                let (note_type, hidden) = note_meta(&e.path());
+                let mut meta = json!({});
+                if let Some(t) = note_type {
+                    meta["type"] = json!(t);
+                }
+                if hidden {
+                    meta["hidden"] = json!(true);
+                }
+                if meta.as_object().is_some_and(|m| !m.is_empty()) {
+                    node["meta"] = meta;
+                }
+            }
+            match node_kind {
                 "note" => notes.push(node),
                 "asset" => assets.push(node),
                 _ => others.push(node),
@@ -897,8 +1128,10 @@ fn create_note(state: State<AppState>, folder: String, title: String) -> Result<
         if s.is_empty() { "未命名笔记".to_string() } else { s }
     };
     let abs = unique_abs(&dir.join(format!("{stem}.md")));
-    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let template = format!("---\ntags: []\ncreated: {now}\nupdated: {now}\n---\n\n");
+    // 属性里的日期统一写本地日期的 ISO 写法 "YYYY-MM-DD"（带引号存成字符串）：
+    // 不带引号会被 YAML 读成 UTC 零点的时间戳，负时区里差一天
+    let now = chrono::Local::now().date_naive().to_string();
+    let template = format!("---\ntags: []\ncreated: \"{now}\"\nupdated: \"{now}\"\n---\n\n");
     fs::write(&abs, template).map_err(|e| e.to_string())?;
     Ok(to_posix(&abs.strip_prefix(&v).map_err(|e| e.to_string())?))
 }
@@ -1046,6 +1279,10 @@ fn search(state: State<AppState>, q: String) -> Result<Value, String> {
             Ok(t) => t,
             Err(_) => continue,
         };
+        // 属性里写了 hidden 的笔记不进搜索结果（与文件树的显隐规则同源）
+        if note_meta_from_head(&text).1 {
+            continue;
+        }
         let low = text.to_lowercase();
         let title = rel
             .rsplit('/')
@@ -1073,6 +1310,37 @@ fn search(state: State<AppState>, q: String) -> Result<Value, String> {
         }
     }
     Ok(Value::Array(hits))
+}
+
+/// 一批笔记的文件头 → (属性名 → 笔记数, 标签 → 笔记数)。
+/// 隐藏笔记是插件自己管的，整篇不计（与搜索跳过隐藏笔记的规则同源）；同一篇里的重复项只计一次
+fn index_heads(heads: &[NoteHead]) -> (HashMap<String, usize>, HashMap<String, usize>) {
+    let (mut keys, mut tags): (HashMap<String, usize>, HashMap<String, usize>) = (HashMap::new(), HashMap::new());
+    for head in heads {
+        if meta_of_entries(&head.entries).1 {
+            continue;
+        }
+        let key_set: HashSet<String> = head.entries.iter().map(|(k, _)| k.clone()).collect();
+        for k in key_set {
+            *keys.entry(k).or_insert(0) += 1;
+        }
+        let tag_set: HashSet<String> = head.tags.iter().cloned().collect();
+        for t in tag_set {
+            *tags.entry(t).or_insert(0) += 1;
+        }
+    }
+    (keys, tags)
+}
+
+/// 全库笔记的属性索引：属性面板的「加属性」下拉和标签多选共用。只读文件头且带缓存
+#[tauri::command]
+fn frontmatter_index(state: State<AppState>) -> Result<Value, String> {
+    let v = vault_of(&state)?;
+    let mut files = vec![];
+    walk_notes(&v, "", &mut files);
+    let heads: Vec<NoteHead> = files.iter().map(|(abs, _)| note_head_of(abs)).collect();
+    let (keys, tags) = index_heads(&heads);
+    Ok(json!({ "keys": keys, "tags": tags }))
 }
 
 #[tauri::command]

@@ -46,6 +46,7 @@ import type {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { backend } from "../../backend";
+import { visibleTree } from "../../domain/visibility";
 import { useSettings } from "../../i18n";
 import { useDomain, useDirectoryVersion } from "../../kernel";
 import { parseNote } from "../../lib/frontmatter";
@@ -1092,7 +1093,7 @@ function ImagePicker({
           else if (n.kind === "asset" && IMG_RE.test(n.name)) out.push({ name: n.name, path: n.path });
         }
       };
-      walk(await backend.tree());
+      walk(visibleTree(await backend.tree()));
       if (!dead) setItems(out);
     })();
     return () => {

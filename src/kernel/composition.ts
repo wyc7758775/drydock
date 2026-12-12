@@ -3,6 +3,7 @@
 import { AssetService } from "../application/asset-service";
 import { FolderService } from "../application/folder-service";
 import { NoteService } from "../application/note-service";
+import { PropertyService } from "../application/property-service";
 import { NoteDirectory } from "../domain/directory";
 import { EventBus } from "../domain/events";
 import { ReadingPositions, SessionBook } from "../domain/session";
@@ -19,6 +20,8 @@ export interface Domain {
   bus: EventBus;
   directory: NoteDirectory;
   notes: NoteService;
+  /** 笔记属性（frontmatter）的唯一读写路径：界面经它改属性、换正文 */
+  properties: PropertyService;
   /** 附件（图片/画板/白板）的唯一写路径 */
   assets: AssetService;
   /** 文件夹（建/改名/回收）的唯一写路径：整体改名时替用户迁移其内标签与引用 */
@@ -44,6 +47,7 @@ export function createDomain(opts: DomainOptions = {}): Domain {
   const positions = new ReadingPositions(bus);
   const directory = new NoteDirectory(bus);
   const notes = new NoteService(bus);
+  const properties = new PropertyService(notes, bus);
   const assets = new AssetService(bus, notes);
   const files = new FolderService(bus, notes);
   const workspace = new Workspace(bus);
@@ -52,7 +56,7 @@ export function createDomain(opts: DomainOptions = {}): Domain {
 
   const ui = new UiRegistries();
   const plugins = new PluginHost(
-    new PluginBridge({ bus, directory, notes, assets, files, workspace, prefs: appContext.prefs }, ui),
+    new PluginBridge({ bus, directory, notes, properties, assets, files, workspace, prefs: appContext.prefs }, ui),
     ui
   );
   for (const plugin of opts.plugins ?? []) plugins.register(plugin);
@@ -62,6 +66,7 @@ export function createDomain(opts: DomainOptions = {}): Domain {
     bus,
     directory,
     notes,
+    properties,
     assets,
     files,
     positions,

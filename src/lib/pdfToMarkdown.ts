@@ -3,6 +3,7 @@
 // 合并跨行段落、识别列表、剔除页码与页眉页脚。
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { TextItem } from "pdfjs-dist/types/src/display/api";
+import { isoDate } from "./frontmatter";
 
 interface Line {
   text: string;
@@ -195,8 +196,17 @@ export async function pdfToMarkdown(doc: PDFDocumentProxy, opts: PdfToMdOptions)
   flush();
 
   // ---- 输出 ----
-  const now = new Date().toISOString();
-  const out: string[] = [`---`, `title: ${opts.title}`, `source: ${opts.source}`, `created: ${now}`, `---`, ``, `# ${opts.title}`, ``];
+  // 属性里的日期统一写本地日期的 ISO 写法 "YYYY-MM-DD"（带引号存成字符串）
+  const out: string[] = [
+    `---`,
+    `title: ${opts.title}`,
+    `source: ${opts.source}`,
+    `created: "${isoDate()}"`,
+    `---`,
+    ``,
+    `# ${opts.title}`,
+    ``,
+  ];
   let first = true;
   for (const b of blocks) {
     const text = b.text.replace(/\s{3,}/g, " ").trim();

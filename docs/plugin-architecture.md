@@ -305,21 +305,29 @@ export interface Plugin {
 |---|---|---|
 | `manifest` | `id / name / version / hostApi / description? / core?` | id 规则 `^[a-z0-9][a-z0-9._-]{0,63}$`；`hostApi` 不匹配的插件被宿主拒绝 |
 | `vault` | `tree / readNote / readAsset / search / onChange` | `onChange` 只报**外部**改动；应用内写入经 `events` 订阅 |
-| `notes` | `create / rename / trash / move / saveContent / importMarkdown` | 草案里的 `publish` 没进桥接层（对外动作，等发布插件化时再定权限档） |
+| `notes` | `create / rename / trash / move / saveContent / importMarkdown`；属性三件套 `getProperties / patchProperties / saveBody`；全库索引 `propertyKeys / tags` | 草案里的 `publish` 没进桥接层（对外动作，等发布插件化时再定权限档）。属性三件套见下方「属性补充」 |
 | `assets` | `createScene / createCanvas / saveScene / saveImage / rename / move / trash` | 草案没有这一组；写入口 D4 表的要求照旧 |
 | `files` | `create / rename / trash` | 草案没有；对应 `FolderService` |
-| `directory` | `all / resolve` | 草案放在 K2 的暴露清单里，这里补成命名空间 |
+| `directory` | `all / resolve / visible` | 草案放在 K2 的暴露清单里，这里补成命名空间；`visible` = 不含隐藏笔记的候选（`[[` 菜单用） |
 | `events` | `on / onOwn / emitOwn` | 新增 `onOwn`：插件之间靠 `plugin:<id>:<name>` 事件解耦（K3） |
 | `workspace` | `openTab / openView / activePath / activeViewId / subscribe` | M2 升级 `Tab.content`（文件与视图两种内容），`openView` 统一处理全局唯一（`singleton`）与 `onReopen` |
 | `settings` | `get / set / onChange` | 落在偏好 `plugins.<id>.<key>`；`enabled` 是宿主保留键；应用偏好新增 `homeView`（默认主页 id） |
 | `i18n` | `register / t / useT` | 新增 `useT`：组件里切语言才重渲染 |
 | `log` | `info / warn / error` | 带插件 id 前缀 |
-| `ui` | `registerSettingsSection / registerSidebarTab / registerButton / registerView` | 常驻按钮落点：`sidebar-bottom`、`title-right`；`registerView` 支持 `singleton / navEntry / canBeHome / order / onReopen`，停用时自动释放并关闭其打开的标签页 |
+| `ui` | `registerSettingsSection / registerSidebarTab / registerButton / registerView`；宿主界面能力 `openProperties / markdownToHtml / hydrateMarkdown` | 常驻按钮落点：`sidebar-bottom`、`title-right`；`registerView` 支持 `singleton / navEntry / canBeHome / order / onReopen`，停用时自动释放并关闭其打开的标签页。`openProperties(path)` 开宿主的属性面板，返回是否开成（界面没登记时为 false） |
 
 **还没建**（空注册表是负债，等有使用者再加）：按文件扩展名认领的 `match` 视图、`menus`、`slash`、`commands`、
 `exporters`、`workflows`、`proc.spawn`、`dialog / shell / notify`。
 
 > 事件补充（2026-12-08）：`domain/events.ts` 新增 `noteContentSaved`（载荷仅 `{ path }`），由 `NoteService.saveContent` 发出，供任务看板与未来的同步插件订阅。
+
+> 属性补充（2026-12-11，`HOST_API` 仍是 1，只加不改）：
+> - `notes.create(name, folder, init?)` 的 `init = { properties, body }`：带属性的笔记由宿主写好首版内容，`hidden` 也才会被文件树认到。
+> - `patchProperties(path, patch)` 无损：只动被点名的顶层键，其余字节不变；`undefined` = 删键；改了 `hidden` 发 `noteVisibilityChanged`。
+> - `saveBody(path, body, updated?)` 只换正文、属性区原样保留；`updated` 省略时写当天日期，插件可指定写法。
+> - `propertyKeys()` / `tags()` 是全库属性索引（属性名 / 标签 → 用到的笔记数，不含隐藏笔记）；它随每次请求重算，不是事实。
+> - 桥接层另转出 `splitFrontmatter / isoDate / localDateOf`，插件与宿主用同一套拆分与日期算法。
+> - 内核只认两个属性键 `type`（归属）与 `hidden`；其余键归插件。约定全文见 `AGENTS.md`「笔记属性约定」。
 
 **生命周期**：插件随**仓库会话**启停——打开仓库 → `activate(ctx)`；切换或关闭仓库 → `deactivate()` + 逆序释放 ctx 上登记的一切。
 开关是应用级事实（跨仓库一致），落在偏好 `plugins.<id>.enabled`。`activate` 是异步的：途中被停用时，它迟到的登记会被当场释放。

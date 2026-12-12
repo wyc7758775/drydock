@@ -13,7 +13,7 @@ import { backend } from "../backend";
 import { useCustomCaret } from "./editorCaret";
 import { useSettings, translate, currentLang } from "../i18n";
 import type { SlashItem } from "./SlashMenu";
-import { buildRaw, parseNote } from "../lib/frontmatter";
+import { parseNote } from "../lib/frontmatter";
 import { forEditor, forSave } from "../lib/markdown";
 import { useDomain, useDirectoryVersion } from "../kernel";
 import { sanitizeFileName } from "../lib/files";
@@ -69,17 +69,18 @@ export default function Editor({
   onForward,
 }: Props) {
   const { t } = useSettings();
-  const { directory, notes: noteService, assets: assetService, positions, sessions, bus, outline } = useDomain();
+  const { directory, notes: noteService, properties, assets: assetService, positions, sessions, bus, outline, plugins } = useDomain();
   useDirectoryVersion(); // 名录变化触发重渲染（双链存在性等）
 
   // 编辑会话：锁定模式 + 待落盘快照 + 阅读位置（领域登记簿按路径全局持有，
   // 多栏打开同一笔记共享锁定状态；见 domain/session.ts）
   const session = sessions.get(initialPath);
   const pathRef = useRef(initialPath);
-  const fmRef = useRef<Record<string, unknown>>({});
   const titleRef = useRef("");
   const loadingRef = useRef(true);
   const savingRef = useRef(false);
+  // 有没落盘的改动（权威在 dirtyRef，saveState 只是给界面看的镜像）
+  const dirtyRef = useRef(false);
   const timerRef = useRef<number | undefined>(undefined);
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -121,7 +122,7 @@ export default function Editor({
   const wikiLinkExtension = useMemo(
     () =>
       createWikiLinkMenu(
-        () => directory.all(),
+        () => directory.visible(),
         (ed, item) => {
           if (item.kind === "note") {
             ed
@@ -346,7 +347,9 @@ export default function Editor({
 
   /** 落盘的唯一路径：标题≠文件名时先走应用服务改名（发 noteRenamed，名录/文件树/
    *  栏内标签路径全靠事件局部刷新），再写正文。防抖保存与卸载兜底共用，
-   *  保证标题改动在任何出口（包括防抖窗口内切走笔记）都不丢。 */
+   *  保证标题改动在任何出口（包括防抖窗口内切走笔记）都不丢。
+   *  编辑器只拥有正文：属性区由属性服务原样保留（AGENTS.md「笔记属性约定」），
+   *  属性面板 / 插件 / 外部工具改过的属性不会在这里被旧快照盖回去。 */
   const persist = useCallback(
     async (md: string) => {
       const fileTitle = decodeURIComponent(pathRef.current.split("/").pop() ?? "").replace(
@@ -363,23 +366,22 @@ export default function Editor({
           }
         }
       }
-      const fm = fmRef.current;
-      const now = new Date().toISOString();
-      if (!fm.created) fm.created = now;
-      fm.updated = now;
-      await noteService.saveContent(pathRef.current, buildRaw(fm, md));
+      await properties.saveBody(pathRef.current, md);
     },
-    [noteService]
+    [noteService, properties]
   );
 
   const saveNow = useCallback(async () => {
-    if (!editor || savingRef.current || loadingRef.current || locked) return;
+    // 没有未保存的改动就不写盘：菜单里的「属性」「发布」、切阅读锁、Ctrl+S 都会先调这里，
+    // 无条件写会把没动过的笔记的 updated 刷成今天
+    if (!editor || !dirtyRef.current || savingRef.current || loadingRef.current || locked) return;
     savingRef.current = true;
     setSaveState("saving");
     try {
       const md = forSave((editor.storage as any).markdown.getMarkdown() as string);
       session.pendingMarkdown = null; // 已落盘，清掉快照
       await persist(md);
+      dirtyRef.current = false;
       setSaveState("saved");
     } catch (err) {
       console.error(err);
@@ -396,6 +398,7 @@ export default function Editor({
 
   const scheduleSave = useCallback(() => {
     if (loadingRef.current || locked) return;
+    dirtyRef.current = true;
     setSaveState("dirty");
     try {
       session.pendingMarkdown = editorRefLive.current?.storage?.markdown?.getMarkdown();
@@ -414,8 +417,7 @@ export default function Editor({
       // eslint-disable-next-line react-hooks/exhaustive-deps
       const { raw } = await backend.readNote(initialPath);
       if (cancelled) return;
-      const { fm, body } = parseNote(raw);
-      fmRef.current = fm;
+      const { body } = parseNote(raw);
       loadingRef.current = true;
       setTitle(initialPath.split("/").pop()?.replace(/\.md$/i, "") ?? "");
       editor?.commands.setContent(forEditor(body));
@@ -654,7 +656,6 @@ export default function Editor({
         <PublishPanel
           editor={editor}
           pathRef={pathRef}
-          fmRef={fmRef}
           title={titleRef}
           onBack={() => setView("note")}
         />
@@ -688,6 +689,16 @@ export default function Editor({
                   onClick: () => {
                     void saveNow();
                     sessions.toggle(pathRef.current);
+                  },
+                },
+                {
+                  label: t("noteProperties"),
+                  onClick: () => {
+                    // 先把未落盘的改动写下去，面板读到的才是磁盘现状
+                    void (async () => {
+                      await saveNow();
+                      plugins.ui.host.showProperties(pathRef.current);
+                    })();
                   },
                 },
                 { separator: true },

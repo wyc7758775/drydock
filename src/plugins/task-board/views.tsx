@@ -22,7 +22,6 @@ import {
   ContextPanelIcon,
   DocIcon,
   EntityStatusIcon,
-  ExternalIcon,
   FilterIcon,
   GitBranchIcon,
   InboxActiveIcon,
@@ -76,6 +75,7 @@ import {
   AddContextForm,
   DisplayPopover,
   FilterPopover,
+  NoteBody,
   PeekDrawer,
   ProjectDot,
   QuickCreateModal,
@@ -501,8 +501,9 @@ export function createBoardComponent(ctx: PluginContext, store: BoardStore) {
           setSelectedPath(next.path);
           if (peekPath) setPeekPath(next.path);
         } else if (e.key === "Enter" && selectedTask && showingTasks) {
+          // 回车 = 展开这条任务的抽屉（Linear 的回车是打开选中的 issue；Linear 里不开笔记）
           e.preventDefault();
-          ctx.workspace.openTab(selectedTask.path, { newTab: true });
+          setPeekPath(selectedTask.path);
         } else if (e.key === " " && selectedTask && showingTasks) {
           e.preventDefault();
           setPeekPath((p) => (p === selectedTask.path ? null : selectedTask.path));
@@ -838,10 +839,6 @@ export function createBoardComponent(ctx: PluginContext, store: BoardStore) {
           }`}
           onPointerDown={(e) => drag.onItemPointerDown(e, task.path, "row")}
           onClick={() => openPeek(task)}
-          onDoubleClick={() => {
-            if (drag.wasDragging()) return;
-            ctx.workspace.openTab(task.path, { newTab: true });
-          }}
         >
           {taskContent(task, "row")}
         </div>
@@ -860,10 +857,6 @@ export function createBoardComponent(ctx: PluginContext, store: BoardStore) {
           }`}
           onPointerDown={(e) => drag.onItemPointerDown(e, task.path, "card")}
           onClick={() => openPeek(task)}
-          onDoubleClick={() => {
-            if (drag.wasDragging()) return;
-            ctx.workspace.openTab(task.path, { newTab: true });
-          }}
         >
           {taskContent(task, "card")}
         </div>
@@ -1118,17 +1111,6 @@ export function createBoardComponent(ctx: PluginContext, store: BoardStore) {
                 </div>
                 <div className="tb-table-cell tb-cell-r">
                   <span className="tb-date">{formatRelativeDate(req.updated, t)}</span>
-                  <button
-                    type="button"
-                    className="tb-icon-btn tb-row-open"
-                    title={t("btnOpenNote")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      ctx.workspace.openTab(req.path, { newTab: true });
-                    }}
-                  >
-                    <ExternalIcon />
-                  </button>
                 </div>
               </div>
             );
@@ -1172,6 +1154,13 @@ export function createBoardComponent(ctx: PluginContext, store: BoardStore) {
               onChange={(status) => void store.updateRequirement(req.path, { status })}
             />
           </div>
+          <NoteBody
+            ctx={ctx}
+            body={req.body}
+            compact
+            onSave={(next) => store.updateBody(req.path, next)}
+            t={t}
+          />
           <div className="tb-detail-body">{renderTasksWorkspace()}</div>
         </div>
       );
@@ -1242,17 +1231,6 @@ export function createBoardComponent(ctx: PluginContext, store: BoardStore) {
                 </div>
                 <div className="tb-table-cell tb-cell-r">
                   <span className="tb-date">{formatRelativeDate(p.updated, t)}</span>
-                  <button
-                    type="button"
-                    className="tb-icon-btn tb-row-open"
-                    title={t("btnOpenNote")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      ctx.workspace.openTab(p.path, { newTab: true });
-                    }}
-                  >
-                    <ExternalIcon />
-                  </button>
                 </div>
               </div>
             );
@@ -1280,17 +1258,17 @@ export function createBoardComponent(ctx: PluginContext, store: BoardStore) {
                 <span className="tb-ctx-aside-name">{proj.name}</span>
                 <span className="tb-id">{proj.id}</span>
               </div>
-              <button
-                type="button"
-                className="tb-icon-btn"
-                title={t("btnOpenNote")}
-                onClick={() => ctx.workspace.openTab(proj.path, { newTab: true })}
-              >
-                <ExternalIcon />
-              </button>
             </div>
 
             {proj.summary && <p className="tb-ctx-summary">{proj.summary}</p>}
+
+            <NoteBody
+              ctx={ctx}
+              body={proj.body}
+              compact
+              onSave={(next) => store.updateBody(proj.path, next)}
+              t={t}
+            />
 
             <div className="tb-prop-list tb-ctx-props">
               <div className="tb-prop-row">
@@ -1674,17 +1652,6 @@ export function createBoardComponent(ctx: PluginContext, store: BoardStore) {
                 </button>
               )}
 
-              {activeReq && (
-                <button
-                  type="button"
-                  className="tb-tool-btn"
-                  onClick={() => ctx.workspace.openTab(activeReq.path, { newTab: true })}
-                >
-                  <span>{t("btnOpenNote")}</span>
-                  <ExternalIcon />
-                </button>
-              )}
-
               {(!sideOpen || !showingTasks) && (
                 <button type="button" className="tb-tool-btn" title={`${t("btnNew")} (C)`} onClick={() => openNewModal()}>
                   <PlusIcon />
@@ -1863,7 +1830,7 @@ export function createBoardComponent(ctx: PluginContext, store: BoardStore) {
                 projects={snap.projects}
                 requirements={snap.requirements}
                 store={store}
-                onOpenNote={(p) => ctx.workspace.openTab(p, { newTab: true })}
+                ctx={ctx}
                 onClose={() => setPeekPath(null)}
                 closing={!shownPeek}
                 onClosed={() => setDrawerExit(null)}
@@ -1885,7 +1852,6 @@ export function createBoardComponent(ctx: PluginContext, store: BoardStore) {
             requirements={snap.requirements}
             tasks={snap.tasks}
             store={store}
-            ctx={ctx}
             onClose={() => setCreateModal(null)}
             t={t}
           />

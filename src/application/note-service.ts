@@ -5,17 +5,30 @@ import { backend, type TreeNode } from "../backend";
 import type { EventBus } from "../domain/events";
 import { Note, noteName } from "../domain/note";
 import { sanitizeFileName } from "../lib/files";
+import { buildNoteRaw, isHiddenValue } from "../lib/frontmatter";
 import { HOME_PATH } from "../outline/store";
 
 export class NoteService {
   constructor(private bus: EventBus) {}
 
-  /** 创建笔记（默认在当前笔记的同级目录），发 noteCreated */
-  async create(name: string, folder = ""): Promise<string | null> {
+  /** 创建笔记（默认在当前笔记的同级目录），发 noteCreated。
+   *  给了 init 就按「属性 + 正文」写好首版内容（插件建带属性的笔记走这里，别建完再整篇覆盖）；
+   *  属性里写了 hidden 的再发 noteVisibilityChanged，文件树据此不列出它 */
+  async create(
+    name: string,
+    folder = "",
+    init?: { properties?: Record<string, unknown>; body?: string }
+  ): Promise<string | null> {
     const safe = sanitizeFileName(name);
     if (!safe) return null;
     const path = await backend.createNote(folder, safe);
+    if (init?.properties || init?.body) {
+      await backend.writeNote(path, buildNoteRaw(init.properties ?? {}, init.body ?? ""));
+    }
     this.bus.emit(Note.created(safe, path));
+    if (init?.properties && isHiddenValue(init.properties.hidden)) {
+      this.bus.emit({ type: "noteVisibilityChanged", path, hidden: true });
+    }
     return path;
   }
 
