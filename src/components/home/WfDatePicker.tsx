@@ -20,6 +20,32 @@ export function Chevron({ dir }: { dir: -1 | 1 }) {
   );
 }
 
+/** 弹层文案。不传 = Workflowy 官方的英文写法（主页沿用）；属性面板传中文 */
+export interface WfPickerLabels {
+  placeholder: string;
+  /** 7 个，周日开头 */
+  weekdays: string[];
+  /** 12 个 */
+  months: string[];
+  /** 日期输入框下方的快捷项，days 相对今天的天数 */
+  quick: Array<{ label: string; days: number }>;
+  prev: string;
+  next: string;
+}
+
+const EN_LABELS: WfPickerLabels = {
+  placeholder: "Type date",
+  weekdays: WD_SUN,
+  months: MON,
+  quick: [
+    { label: "Today", days: 0 },
+    { label: "Tomorrow", days: 1 },
+    { label: "Next week", days: 7 },
+  ],
+  prev: "previous",
+  next: "next",
+};
+
 /** 解析 "Type date" 输入（官方：自然语言 + 常见日期写法），失败返回 null */
 export function parseDateInput(raw: string, today: Date): Date | null {
   const s = raw.trim().toLowerCase();
@@ -36,6 +62,9 @@ export function parseDateInput(raw: string, today: Date): Date | null {
     const y = m[3] ? Number(m[3]) : today.getFullYear();
     return new Date(y, Number(m[1]) - 1, Number(m[2]));
   }
+  // 12月25日 / 12月25
+  m = /^(\d{1,2})月(\d{1,2})[日号]?$/.exec(s);
+  if (m) return new Date(today.getFullYear(), Number(m[1]) - 1, Number(m[2]));
   m = new RegExp(`^(${MON.join("|").toLowerCase()})\\s*(\\d{1,2})(?:,?\\s*(\\d{4}))?$`).exec(s);
   if (m) {
     const y = m[3] ? Number(m[3]) : today.getFullYear();
@@ -49,13 +78,16 @@ export function WfDatePicker({
   initial,
   onPick,
   onClose,
+  labels,
 }: {
   today: Date;
   /** 初始定位月份（chip 弹层 = chip 当前日期的月份） */
   initial?: Date;
   onPick: (d: Date) => void;
   onClose: () => void;
+  labels?: WfPickerLabels;
 }) {
+  const L = labels ?? EN_LABELS;
   const start = initial ?? today;
   const [view, setView] = useState(new Date(start.getFullYear(), start.getMonth(), 1));
   const [level, setLevel] = useState<"days" | "months" | "years">("days");
@@ -99,45 +131,58 @@ export function WfDatePicker({
   const curK = initial
     ? `${initial.getFullYear()}-${initial.getMonth()}-${initial.getDate()}`
     : null;
+  // 快捷项按「今天 + N 天」在本地日历上算，不受夏令时影响
+  const quickDate = (days: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + days);
+  const typed = () => {
+    const d = parseDateInput(input, today);
+    if (d) return d;
+    const q = L.quick.find((x) => x.label === input.trim());
+    return q ? quickDate(q.days) : null;
+  };
 
   return (
     <div className="wf-picker" ref={boxRef} contentEditable={false}>
       <input
         className="wf-picker-input"
-        placeholder="Type date"
+        placeholder={L.placeholder}
         value={input}
         autoFocus
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
-            const d = parseDateInput(input, today);
+            // 回车算「已处理」：不然浏览器会接着按默认行为去点此刻有焦点的按钮
+            // （选完日期焦点被还回触发按钮时，等于刚收起又被点开）
+            e.preventDefault();
+            const d = typed();
             if (d) onPick(d);
           }
         }}
       />
       <div className="wf-picker-quick">
-        <button onClick={() => onPick(today)}>Today</button>
-        <button onClick={() => onPick(new Date(today.getTime() + 86400000))}>Tomorrow</button>
-        <button onClick={() => onPick(new Date(today.getTime() + 7 * 86400000))}>Next week</button>
+        {L.quick.map((q) => (
+          <button key={q.label} onClick={() => onPick(quickDate(q.days))}>
+            {q.label}
+          </button>
+        ))}
       </div>
       <div className="wf-picker-head">
-        <button className="wf-picker-nav" onClick={() => page(-1)} aria-label="previous">
+        <button className="wf-picker-nav" onClick={() => page(-1)} aria-label={L.prev}>
           <Chevron dir={-1} />
         </button>
         <button className="wf-picker-title" onClick={() => setLevel("months")}>
-          {MON[view.getMonth()]}
+          {L.months[view.getMonth()]}
         </button>
         <button className="wf-picker-title" onClick={() => setLevel("years")}>
           {view.getFullYear()}
         </button>
-        <button className="wf-picker-nav" onClick={() => page(1)} aria-label="next">
+        <button className="wf-picker-nav" onClick={() => page(1)} aria-label={L.next}>
           <Chevron dir={1} />
         </button>
       </div>
       {level === "days" && (
         <>
           <div className="wf-picker-grid wf-picker-wd">
-            {WD_SUN.map((w) => (
+            {L.weekdays.map((w) => (
               <span key={w}>{w}</span>
             ))}
           </div>
@@ -161,7 +206,7 @@ export function WfDatePicker({
       )}
       {level === "months" && (
         <div className="wf-picker-grid wf-picker-grid12">
-          {MON.map((m, i) => (
+          {L.months.map((m, i) => (
             <button
               key={m}
               className={i === view.getMonth() && today.getFullYear() === view.getFullYear() ? " is-today" : ""}

@@ -4,8 +4,33 @@ import { backend } from "../backend";
 import type { SavedScene } from "../backend/types";
 import type { EventBus } from "../domain/events";
 import type { NoteService } from "./note-service";
+import { base64ToBytes, blobToBase64, dataUrlToBlob, normalizeImage } from "../lib/imageBlob";
+import { fileStamp } from "../lib/stamp";
+
+/** 没有信息量的文件名：浏览器给剪贴板位图、拖进来的网页图片自动起的名字（image.png），以及没有名字的下载。
+ *  只收这些——用户自己起的 photo、截图 都算有名字，原样沿用 */
+const GENERIC_NAME = /^(image|img|download|\d+)$/i;
+
+/** 原名没信息量（或没有原名）时按导入时间起名；扩展名跟整理后的真实格式走 */
+function imageFileName(name: string, ext: string): string {
+  const stem = name.replace(/\.[^.]+$/, "").trim();
+  return stem && !GENERIC_NAME.test(stem) ? `${stem}.${ext}` : `image-${fileStamp()}.${ext}`;
+}
+
+/** 地址最后一段是带图片扩展名的文件名时用它（落盘前后端会清洗字符），否则当作没有原名 */
+function nameFromUrl(url: string): string {
+  try {
+    const last = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
+    return /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(last) ? last : "";
+  } catch {
+    return "";
+  }
+}
 
 export class AssetService {
+  /** 正在落到本地的外链 / 内联图：同一地址并发只下一次、只落一份 */
+  private readonly localizing = new Map<string, Promise<string>>();
+
   constructor(
     private bus: EventBus,
     private notes: NoteService
@@ -42,6 +67,29 @@ export class AssetService {
     const { path } = await backend.saveAsset(name, base64);
     this.bus.emit({ type: "assetCreated", path });
     return path;
+  }
+
+  /** 导入一张图片到 attachments/：剪贴板位图、粘贴或拖放的图片文件、网页内联图。
+   *  先按文件头认格式，后端存不下的（bmp / avif…）转成 PNG；不是图片就抛错。发 assetCreated */
+  async importImage(blob: Blob, name: string): Promise<string> {
+    const { blob: out, ext } = await normalizeImage(blob);
+    return this.saveImage(imageFileName(name, ext), await blobToBase64(out));
+  }
+
+  /** 把一张不在库里的图片落成本地附件，返回库内路径：内联 data: 图直接解码，
+   *  外链交给后端下载（不受页面跨域与防盗链 Referer 限制）。拉不回来就抛错，由调用方决定去留 */
+  localizeImage(url: string): Promise<string> {
+    const inflight = this.localizing.get(url);
+    if (inflight) return inflight;
+    const done = this.pullImage(url).finally(() => this.localizing.delete(url));
+    this.localizing.set(url, done);
+    return done;
+  }
+
+  private async pullImage(url: string): Promise<string> {
+    if (/^data:/i.test(url)) return this.importImage(dataUrlToBlob(url), "");
+    const { base64, mime } = await backend.fetchRemoteImage(url);
+    return this.importImage(new Blob([base64ToBytes(base64)], { type: mime }), nameFromUrl(url));
   }
 
   /**

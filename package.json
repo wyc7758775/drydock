@@ -13,6 +13,8 @@
     "check:i18n": "node scripts/check-i18n.mjs",
     "check:theme": "node scripts/check-theme.mjs",
     "check:kernel": "node scripts/check-kernel.mjs",
+    "test:remote-image": "node --test scripts/remote-image.test.mjs",
+    "test:image-blob": "node --test scripts/image-blob.test.mjs",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit"
   },

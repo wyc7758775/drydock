@@ -7,6 +7,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { fetchRemoteImage } from "./remote-image.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DEFAULT_VAULT = path.resolve(process.env.VAULT_DIR || path.join(ROOT, "devvault"));
@@ -512,6 +513,8 @@ const handlers = {
       mime: MIME[ext] || "application/octet-stream",
     };
   },
+  // 粘贴进来的外链图落本地：后端去下，规则与桌面端 fetch_remote_image 一致（见 remote-image.mjs）
+  "remote-image": async ({ url }) => fetchRemoteImage(url),
   "health": async () => "ok",
 };
 

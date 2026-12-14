@@ -88,6 +88,12 @@ export const I = {  chevron: (
       <path d="M3 11.5l3.2-3 2.3 2.2 2-1.8 2.5 2.6" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
     </svg>
   ),
+  imageOff: (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <rect x="2.25" y="3.25" width="11.5" height="9.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M12.8 3.6L3.2 12.6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  ),
   pdf: (
     <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
       <path d="M3.25 2.25h6l3.5 3.5v8h-9.5z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />

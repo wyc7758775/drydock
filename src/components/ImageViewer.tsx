@@ -56,6 +56,7 @@ export default function ImageViewer({
         <img
           src={cur.src}
           alt={cur.name ?? ""}
+          draggable={false}
           onClick={(e) => e.stopPropagation()}
           onContextMenu={(e) => {
             e.preventDefault();

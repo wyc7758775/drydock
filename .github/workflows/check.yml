@@ -1,8 +1,10 @@
-# 四道质量门禁：push main / PR 时并行跑，任一失败挡合并（配合分支保护规则）
+# 五道质量门禁：push main / PR 时并行跑，任一失败挡合并（配合分支保护规则）
 #   i18n  —— 中英文案 key 对齐、引用不悬空、插值占位符一致（应用词典 + 各插件词典）
 #   theme —— 亮/暗主题 CSS 变量成对、var() 引用有定义
 #   review—— 代码审查：ESLint（hooks / 未用变量 / 分层 import 闸门）+ tsc 类型检查
 #   kernel—— 内核冒烟测试：插件宿主生命周期 / 桥接层 / 注册表（Node 里跑，假后端）
+#   unit   —— 单元测试（Node 里跑，不进浏览器）：外链图下载的拒绝规则（只放行公网 http/https、逐跳校验重定向、大小上限）
+#             + 图片字节识别（原样保留只看文件头，声明成图片的文本文件不许放行）
 name: Check
 
 on:
@@ -42,3 +44,4 @@ jobs:
       - run: npx tsc --noEmit
       - run: npx eslint src
       - run: node scripts/check-kernel.mjs
+      - run: node --test scripts/remote-image.test.mjs scripts/image-blob.test.mjs

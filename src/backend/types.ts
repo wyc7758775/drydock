@@ -71,6 +71,12 @@ export interface FrontmatterIndex {
   tags: Record<string, number>;
 }
 
+/** 下载回来的一张网络图片；mime 是服务器声明的 Content-Type，服务器没说是空串 */
+export interface RemoteImage {
+  base64: string;
+  mime: string;
+}
+
 export interface Backend {
   mode: "tauri" | "web";
   /** 仓库注册表（桌面端权威在应用配置目录 vaults.json；web 模式恒为 VAULT_DIR 单条） */
@@ -115,6 +121,9 @@ export interface Backend {
   createCanvas(folder?: string, name?: string): Promise<string>;
   saveAsset(name: string, base64: string): Promise<{ path: string }>;
   readAssetBase64(path: string): Promise<AssetData>;
+  /** 下载一张网络图片（粘贴进来的外链图落本地用）：只接受公网的 http/https，限时限大小，
+   *  内容类型明确不是图片就报错。由后端去下，不受页面跨域与防盗链 Referer 的限制 */
+  fetchRemoteImage(url: string): Promise<RemoteImage>;
   /** 导入外部文件（OS 拖放）：落 vault 指定文件夹、保留原扩展名、撞名加序号，返回最终路径 */
   importFile(folder: string, name: string, base64: string): Promise<string>;
   /** 保存导出文件到用户选择的位置（桌面模式弹对话框；web 模式返回 null 由前端自行下载） */

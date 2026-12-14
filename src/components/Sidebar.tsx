@@ -331,23 +331,8 @@ export default function Sidebar(props: Props) {
 
   return (
     <aside className="sidebar" style={{ width }}>
-      {/* 顶部：主区视图入口（Workflowy / 插件视图，均来自内核 views 注册表）+ 文件 / 搜索 / 插件侧栏页签 */}
+      {/* 顶部带：文件 / 搜索 / 插件侧栏页签 / 收起。主区视图入口在带的下面，带名字（见 .side-nav） */}
       <div className="side-tabs">
-        {navViews.map((v) => (
-          <button
-            key={v.id}
-            className={`side-tab side-tab-home ${props.activeViewId === v.id ? "active" : ""}`}
-            data-tip={safeText(v.tooltip ?? v.title, v.id)}
-            onClick={(e) =>
-              props.onOpenView(v.id, {
-                newTab: true,
-                newPane: (e.ctrlKey || e.metaKey) && e.shiftKey,
-              })
-            }
-          >
-            <PluginIcon>{v.icon}</PluginIcon>
-          </button>
-        ))}
         <button
           className={`side-tab ${view === "files" ? "active" : ""}`}
           data-tip={t("tabFiles")}
@@ -381,6 +366,30 @@ export default function Sidebar(props: Props) {
           {I.panelLeft}
         </button>
       </div>
+
+      {/* 主区视图入口（Workflowy / 插件视图，来自内核 views 注册表）：图标 + 名字。
+          提示气泡已全局去掉，只放图标认不出哪个是 Workflowy、哪个是看板；
+          侧栏最窄 190px，名字放不进上面那一条带，所以单独成一列 */}
+      {navViews.length > 0 && (
+        <div className="side-nav">
+          {navViews.map((v) => (
+            <button
+              key={v.id}
+              className={`side-nav-item${props.activeViewId === v.id ? " active" : ""}`}
+              aria-current={props.activeViewId === v.id ? "page" : undefined}
+              onClick={(e) =>
+                props.onOpenView(v.id, {
+                  newTab: true,
+                  newPane: (e.ctrlKey || e.metaKey) && e.shiftKey,
+                })
+              }
+            >
+              <PluginIcon>{v.icon}</PluginIcon>
+              <span className="side-nav-label">{safeText(v.title, v.id)}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {view === "files" ? (
         <>

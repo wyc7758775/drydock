@@ -222,21 +222,38 @@ fn navigate_to_hotres(win: &tauri::WebviewWindow) {
     }
 }
 
-/// WebView2 对未处理的 PermissionRequested 事件一律拒绝，
-/// 语音块的 getUserMedia 需要在这里放行麦克风（仅 Windows 桌面端）。
+/// WebView2 对没有设置结果的 PermissionRequested 不报错也不返回：请求一直挂着，
+/// 页面等读取结果的代码就停在那里了。需要的权限要在这里放行（仅 Windows 桌面端）：
+/// - 麦克风：语音块的 getUserMedia
+/// - 读剪贴板：编辑器右键菜单的「粘贴」走 navigator.clipboard.read()（Ctrl+V 是按键，不需要权限）。
+///   剪贴板里什么都有，只放行应用自己的页面（请求方与顶层页面同源），嵌进来的第三方页面读不到
 #[cfg(target_os = "windows")]
-fn grant_microphone_permission(app: &tauri::App) {
+fn grant_webview_permissions(app: &tauri::App) {
     for (_, window) in app.webview_windows() {
         let _ = window.with_webview(|webview| unsafe {
-            use webview2_com::{Microsoft::Web::WebView2::Win32::*, PermissionRequestedEventHandler};
+            use webview2_com::{
+                Microsoft::Web::WebView2::Win32::*, PermissionRequestedEventHandler, take_pwstr,
+            };
             let Ok(core) = webview.controller().CoreWebView2() else {
                 return;
             };
-            let handler = PermissionRequestedEventHandler::create(Box::new(|_sender, args| {
-                let Some(args) = args else { return Ok(()) };
+            let handler = PermissionRequestedEventHandler::create(Box::new(|sender, args| {
+                let (Some(core), Some(args)) = (sender, args) else {
+                    return Ok(());
+                };
                 let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
                 args.PermissionKind(&mut kind)?;
-                if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE {
+                let allowed = match kind {
+                    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => true,
+                    COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => {
+                        let (mut uri, mut source) = (Default::default(), Default::default());
+                        args.Uri(&mut uri).is_ok()
+                            && core.Source(&mut source).is_ok()
+                            && same_origin(&take_pwstr(uri), &take_pwstr(source))
+                    }
+                    _ => false,
+                };
+                if allowed {
                     args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
                 }
                 Ok(())
@@ -244,6 +261,15 @@ fn grant_microphone_permission(app: &tauri::App) {
             let mut token = Default::default();
             let _ = core.add_PermissionRequested(&handler, &mut token);
         });
+    }
+}
+
+/// 两个地址是否同源（协议 + 主机 + 端口都相同）；解析不了的地址按不同源处理
+#[cfg(any(target_os = "windows", test))]
+fn same_origin(a: &str, b: &str) -> bool {
+    match (tauri::Url::parse(a), tauri::Url::parse(b)) {
+        (Ok(x), Ok(y)) => x.origin() == y.origin(),
+        _ => false,
     }
 }
 
@@ -533,7 +559,7 @@ pub fn run() {
                 let _ = win.set_decorations(false);
             }
             #[cfg(target_os = "windows")]
-            grant_microphone_permission(app);
+            grant_webview_permissions(app);
             if let Ok(cfg) = app.path().app_config_dir() {
                 let reg_file = cfg.join("vaults.json");
                 if !reg_file.exists() {
@@ -618,7 +644,7 @@ pub fn run() {
             frontmatter_index,
             read_scene, save_scene, save_asset, import_file, read_asset, save_text_file,
             save_binary_file, create_canvas, check_hot_update, apply_hot_update, clear_hot_update,
-            hot_update_state
+            hot_update_state, fetch_remote_image
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1528,9 +1554,166 @@ fn save_binary_file(target: String, base64: String) -> Result<(), String> {
     fs::write(&target, bytes).map_err(|e| e.to_string())
 }
 
+// ---------- 网络图片下载（粘贴进来的外链图落本地） ----------
+// 与 scripts/remote-image.mjs 是同一套规则的两个实现，改一边要改另一边。
+
+/// 下载上限：放得下最大的截图，也挡住把视频之类的东西当图片拖进来
+const REMOTE_IMAGE_MAX_BYTES: u64 = 25 * 1024 * 1024;
+const REMOTE_IMAGE_MAX_REDIRECTS: usize = 5;
+/// 图床普遍认浏览器 UA；reqwest 默认不带，不少 CDN 直接回 403
+const REMOTE_IMAGE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+
+fn is_private_ipv4(v4: std::net::Ipv4Addr) -> bool {
+    let o = v4.octets();
+    v4.is_private()
+        || v4.is_loopback()
+        || v4.is_link_local()
+        || v4.is_broadcast()
+        || v4.is_documentation()
+        || v4.is_unspecified()
+        || o[0] >= 224 // 组播与保留段
+        || (o[0] == 100 && (o[1] & 0xc0) == 64) // 100.64/10 运营商内网
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0) // 192.0.0/24
+        || (o[0] == 198 && (o[1] & 0xfe) == 18) // 198.18/15 基准测试
+}
+
+fn is_private_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => is_private_ipv4(v4),
+        std::net::IpAddr::V6(v6) => {
+            let s = v6.segments();
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || (s[0] & 0xfe00) == 0xfc00 // fc00::/7 唯一本地
+                || (s[0] & 0xffc0) == 0xfe80 // fe80::/10 链路本地
+                || (s[0] & 0xff00) == 0xff00 // 组播
+                || v6.to_ipv4_mapped().map_or(false, is_private_ipv4)
+        }
+    }
+}
+
+/// 本机、内网、链路本地、组播保留段的 IP 字面量。域名只认 localhost：解析后才落到内网的地址这里拦不住
+/// （走系统代理时也没法靠对端地址判断，对端是代理本身）。拉回来的东西只有是图片才会落进附件，
+/// 页面拿不到响应内容，所以这条路的顶多是「盲发一个 GET」
+fn is_private_host(host: &str) -> bool {
+    let h = host
+        .trim_matches(|c| c == '[' || c == ']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    h == "localhost" || h.ends_with(".localhost") || h.parse().map_or(false, is_private_ip)
+}
+
+/// 校验一个图片地址，通过返回解析后的 URL。allow_private 只有本机测试用
+fn check_remote_url(raw: &str, allow_private: bool) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(raw).map_err(|_| "图片地址无效".to_string())?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("只支持 http / https 图片".into());
+    }
+    let private = url.host_str().map_or(true, is_private_host);
+    if private && !allow_private {
+        return Err("不允许访问本机或内网地址".into());
+    }
+    Ok(url)
+}
+
+/// 下载用的客户端。必须关掉自动跟随重定向：每一跳都要先过 check_remote_url，
+/// 交给 reqwest 自己跟的话，跳到内网地址这一步就没人拦了
+fn remote_image_client() -> reqwest::blocking::ClientBuilder {
+    reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(REMOTE_IMAGE_UA)
+}
+
+/// 下载一张图片，返回（内容，Content-Type）。Content-Type 没声明是空串——
+/// 是不是图片、是哪种图片，最终由前端按文件头判断（src/lib/imageBlob.ts）。
+/// 跟着系统代理走（与本机其他网络请求一致）；allow_private 与 max_bytes 只有本机测试用
+fn download_remote_image(raw: &str, allow_private: bool, max_bytes: u64) -> Result<(Vec<u8>, String), String> {
+    let client = remote_image_client().build().map_err(|e| e.to_string())?;
+    download_with(&client, raw, allow_private, max_bytes)
+}
+
+/// 错误连同它的来源链拼成一句话（reqwest 的顶层信息只有「发送请求失败」，原因在 source 里）
+fn err_chain(e: &dyn std::error::Error) -> String {
+    let mut out = e.to_string();
+    let mut src = e.source();
+    while let Some(s) = src {
+        out.push_str(": ");
+        out.push_str(&s.to_string());
+        src = s.source();
+    }
+    out
+}
+
+fn download_with(
+    client: &reqwest::blocking::Client,
+    raw: &str,
+    allow_private: bool,
+    max_bytes: u64,
+) -> Result<(Vec<u8>, String), String> {
+    use std::io::Read as _;
+    let mut current = check_remote_url(raw, allow_private)?;
+    for _ in 0..=REMOTE_IMAGE_MAX_REDIRECTS {
+        let res = client
+            .get(current.clone())
+            .send()
+            .map_err(|e| format!("下载失败: {}", err_chain(&e)))?;
+        if res.status().is_redirection() {
+            let location = res
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or("重定向缺少地址")?;
+            current = current.join(location).map_err(|_| "重定向地址无效".to_string())?;
+            current = check_remote_url(current.as_str(), allow_private)?;
+            continue;
+        }
+        if !res.status().is_success() {
+            return Err(format!("下载失败: HTTP {}", res.status().as_u16()));
+        }
+        let mime = res
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        // 二进制流也算：不少图床不给 Content-Type。页面之类明确不是图片的直接拒绝
+        if !mime.is_empty() && !mime.starts_with("image/") && mime != "application/octet-stream" {
+            return Err(format!("不是图片: {mime}"));
+        }
+        let mut bytes = Vec::new();
+        std::io::Read::take(res, max_bytes + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("下载失败: {}", err_chain(&e)))?;
+        if bytes.len() as u64 > max_bytes {
+            return Err("图片超过大小上限".into());
+        }
+        return Ok((bytes, mime));
+    }
+    Err("重定向次数过多".into())
+}
+
+/// 粘贴进来的外链图落本地。阻塞下载放进线程池，命令不占主线程
+#[tauri::command]
+async fn fetch_remote_image(url: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (bytes, mime) = download_remote_image(&url, false, REMOTE_IMAGE_MAX_BYTES)?;
+        Ok(json!({
+            "base64": ::base64::engine::general_purpose::STANDARD.encode(bytes),
+            "mime": mime,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
-    use super::cmp_version;
+    use super::{check_remote_url, cmp_version, download_with, same_origin};
     use std::cmp::Ordering::*;
 
     // 版本号约定为纯 x.y.z（来自 git tag），不含预发布段
@@ -1543,5 +1726,147 @@ mod tests {
         assert_eq!(cmp_version("0.1.0", "0.1"), Equal);
         assert_eq!(cmp_version("0.1.1", "0.1"), Greater);
         assert_eq!(cmp_version("0.1.0", "0.1.1"), Less);
+    }
+
+    // 读剪贴板的权限只给应用自己的页面：开发地址、打包后的 tauri.localhost 各自同源才放行
+    #[test]
+    fn clipboard_permission_only_same_origin() {
+        assert!(same_origin("http://localhost:5188/", "http://localhost:5188/"));
+        assert!(same_origin("http://localhost:5188", "http://localhost:5188/index.html"));
+        assert!(same_origin("http://tauri.localhost/", "http://tauri.localhost"));
+        assert!(!same_origin("http://localhost:5188/", "http://localhost:5189/"));
+        assert!(!same_origin("http://tauri.localhost/", "http://hotres.localhost/"));
+        assert!(!same_origin("https://example.com/", "http://localhost:5188/"));
+        assert!(!same_origin("http://localhost.evil.test/", "http://localhost:5188/"));
+        assert!(!same_origin("not a url", "http://localhost:5188/"));
+        assert!(!same_origin("", ""));
+    }
+
+    // ---- 网络图片下载：只起本机回环服务，不出网 ----
+
+    /// 最小 HTTP 服务：按路径回固定响应，一次一条连接
+    fn tiny_http(
+        handler: impl Fn(&str) -> (u16, &'static str, Option<String>, Vec<u8>) + Send + 'static,
+    ) -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                }
+                let req = String::from_utf8_lossy(&raw);
+                let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let (status, ctype, location, body) = handler(&path);
+                let reason = match status {
+                    200 => "OK",
+                    302 => "Found",
+                    403 => "Forbidden",
+                    _ => "",
+                };
+                let mut head = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    body.len()
+                );
+                if let Some(to) = location {
+                    head.push_str(&format!("Location: {to}\r\n"));
+                }
+                head.push_str("\r\n");
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+        (addr, handle)
+    }
+
+    #[test]
+    fn remote_url_only_public_http() {
+        for bad in ["", "not a url", "ftp://example.com/a.png", "file:///C:/a.png"] {
+            assert!(check_remote_url(bad, true).is_err(), "{bad}");
+        }
+        let private = [
+            "http://localhost/a.png",
+            "http://a.localhost/a.png",
+            "http://127.0.0.1/a.png",
+            "http://127.1/a.png",
+            "http://2130706433/a.png",
+            "http://0x7f.0.0.1/a.png",
+            "http://0.0.0.0/a.png",
+            "http://10.1.2.3/a.png",
+            "http://172.16.0.1/a.png",
+            "http://192.168.1.1/a.png",
+            "http://169.254.169.254/latest",
+            "http://100.64.0.1/a.png",
+            "http://[::1]/a.png",
+            "http://[::ffff:127.0.0.1]/a.png",
+            "http://[fd00::1]/a.png",
+            "http://[fe80::1]/a.png",
+        ];
+        for bad in private {
+            assert!(check_remote_url(bad, false).is_err(), "{bad}");
+            assert!(check_remote_url(bad, true).is_ok(), "{bad}");
+        }
+        for ok in ["http://8.8.8.8/a.png", "https://example.com/a.png", "http://172.32.0.1/a.png"] {
+            assert!(check_remote_url(ok, false).is_ok(), "{ok}");
+        }
+    }
+
+    #[test]
+    fn download_remote_image_rules() {
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfake";
+        let (addr, _thread) = tiny_http(|path| match path {
+            "/img.png" => (200, "image/png", None, PNG.to_vec()),
+            "/octet" => (200, "application/octet-stream", None, PNG.to_vec()),
+            "/html" => (200, "text/html; charset=utf-8", None, b"<html>".to_vec()),
+            "/redirect" => (302, "text/plain", Some("/img.png".into()), Vec::new()),
+            "/bad-redirect" => (302, "text/plain", Some("ftp://example.com/a.png".into()), Vec::new()),
+            "/loop" => (302, "text/plain", Some("/loop".into()), Vec::new()),
+            _ => (403, "text/plain", None, b"forbidden".to_vec()),
+        });
+        let base = format!("http://{addr}");
+        let limit = 1 << 20;
+        // 本机开着系统代理时，回环地址也会被转给代理；测试在与生产同一份客户端配置上关掉代理
+        let client = super::remote_image_client().no_proxy().build().unwrap();
+        let get = |path: &str, allow_private: bool, max: u64| {
+            download_with(&client, &format!("{base}{path}"), allow_private, max)
+        };
+
+        let (bytes, mime) = get("/img.png", true, limit).unwrap();
+        assert_eq!(bytes, PNG);
+        assert_eq!(mime, "image/png");
+        assert_eq!(get("/octet", true, limit).unwrap().1, "application/octet-stream");
+        assert_eq!(get("/redirect", true, limit).unwrap().0, PNG);
+
+        let err = |path: &str, allow_private: bool, max: u64| get(path, allow_private, max).unwrap_err();
+        assert!(err("/img.png", false, limit).contains("本机或内网"));
+        // 每一跳都重新校验：重定向目标换了协议也照样拒绝
+        assert!(err("/bad-redirect", true, limit).contains("只支持"));
+        assert!(err("/html", true, limit).contains("不是图片"));
+        assert!(err("/missing", true, limit).contains("403"));
+        assert!(err("/loop", true, limit).contains("重定向次数过多"));
+        assert!(err("/img.png", true, 4).contains("大小上限"));
+    }
+
+    /// 真实公网下载（出网、走系统代理）：平时不跑，`cargo test --lib -- --ignored` 手动验一次。
+    /// 桌面端外链图落本地靠的就是这条路径
+    #[test]
+    #[ignore]
+    fn download_remote_image_from_internet() {
+        let (bytes, mime) = super::download_remote_image(
+            "https://www.baidu.com/img/flexible/logo/pc/result.png",
+            false,
+            1 << 20,
+        )
+        .unwrap();
+        assert_eq!(mime, "image/png");
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
 }

@@ -1,5 +1,114 @@
 # Plan
 
+## 轮次 2026-12-14：图片路径桌面端补齐（右键粘贴权限 + 白板选图 + 桌面实测）
+
+### 目标
+
+本人对上一轮列的遗留回「做啊」。三件事：桌面端放行读剪贴板（右键菜单「粘贴」没反应的根因）、白板「选图片」走和粘贴同一条路并配失败提示、
+在真实桌面窗口里把 Ctrl+V 补验。实测中又查出上一轮一个漏网的 bug 和一处原有的 Esc 问题，一并修掉。
+产品口径（根因更正、验收表、默认值、遗留）在产品日记 `PRD-图片粘贴导入.md` 第六节与 `产品TODO.md` 的 W5.9，
+工程约束在 `AGENTS.md`「图片导入约定」「桌面端权限」。没有新增领域事件，没有动内核契约。
+
+### Tasks
+
+- [x] T11 桌面基线（改之前的代码）：独立应用身份的桌面实例里真实 Ctrl+V 位图 → 图进笔记、落盘；右键「粘贴」→ 读取请求一直挂着（`read()` / `readText()` 3 秒都没有结果，不是被拒绝） · evidence: `.zcode/tmp/img-desk-menu-paste-before.png`；基线脚本输出见 PRD 第六节表 1–2
+- [x] T12 Rust `lib.rs`：权限回调改名 `grant_webview_permissions`，放行 `CLIPBOARD_READ` 且只给与顶层页面同源的请求方（`same_origin`，字符串用 webview2-com 的 `take_pwstr` 取并释放）；单测 `clipboard_permission_only_same_origin` · evidence: `cargo test --lib` 10 passed；桌面实测右键「粘贴」400 毫秒内出图（位图）、纯文本照贴；`getUserMedia` 仍立即返回
+- [x] T13 前端 `Editor.tsx`：右键「粘贴」抽成 `pasteFromClipboard`，配看门狗 `CLIPBOARD_READ_TIMEOUT = 2000`，读取挂起或明确被拒 → 提示条「读不到剪贴板，请直接按 Ctrl+V 粘贴」，结果晚到照常贴；`i18n.tsx` 加 `clipboardReadFail` · evidence: 权限未放行时桌面实测约 2 秒出提示；`check:i18n` ✓ 451 key
+- [x] T14 白板选图 `CanvasPanel.tsx`：`upload` 改走 `assets.importImage`，失败提示 `.cv-picker-fail` 放在滚动区之外（搜索框下方），重新选文件时先收起；「Esc 逐级退出」不再把选择器的搜索框当成卡片编辑（图片、笔记两个选择器都受益） · evidence: 两块白板各走一遍——bmp 落成 PNG、png 原样保留、`fake.png` 连续两次被拦且提示在框内可见、一次 Esc 关掉选择器、重开无残留提示、再选好文件照常成功；笔记选择器 Esc 同样一次关掉；浅色 / 深色 / 纸张三张截图（`.zcode/tmp/img-desk-wb-fail-*.png`）
+- [x] T15 修上一轮的 bug `lib/imageBlob.ts`：`normalizeImage` 在文件头认不出时不再让声明的 MIME 类型走「原样保留」，声明类型只用来决定「交给解码试试」；新增 `scripts/image-blob.test.mjs`（esbuild 打包后在 Node 里跑，解码用桩）与 `npm run test:image-blob`，CI 的单元测试步骤改成同时跑两个文件 · evidence: 注入测试——把旧逻辑放回去，「自称图片…不许原样放行」那条报 `Missing expected rejection`，还原后 4 条全绿且文件哈希一致；桌面实测 `fake.png` 在白板和编辑器都被拦下、不落盘
+- [x] T16 `asset-service.ts`：「没信息量的文件名」收窄为 `image` / `img` / `download` / 纯数字（上一轮实现把 `photo`、`screenshot`、`截图` 也算进去，和说好的「有名字沿用」不一致） · evidence: 白板选 `photo.bmp` → `attachments/photo.png`（收窄前是 `image-<时间>.png`）；剪贴板位图仍是 `image-<时间>.png`
+- [x] T17 门禁（最终代码） · evidence: `npm run typecheck` 0；`npm run lint` 0 error（79 warnings = 基线）；`check:i18n` ✓ 451 key + 1 插件词典；`check:theme` ✓；`check:kernel` ✓ 116 条；`node --test scripts/remote-image.test.mjs scripts/image-blob.test.mjs` ✓ 6 条；`npx vite build` ✓；`cargo test --lib` 10 passed
+- [ ] T18 并入 `main` —— 代码已提交并推到远程分支 `feat/plugin-kernel-m1`（2026-12-14，W5.7、M1.5、W5.8、W5.9 在同一个提交里）；并入 `main` 等本人发话
+
+### 遗留
+
+- 看门狗提示只在 Windows 上验过；macOS 上如果系统询问框点了「允许」才返回，提示会先出现再消失。
+- 桌面实测用的脚本在 `.zcode/tmp/desk-*.mjs`（不进 git），环境做法记在 PRD 第五节「桌面实例」。
+- 内网拦截只认主机名字面量；导入期间切走笔记会留下没人引用的附件（沿用上一轮）。
+
+---
+
+## 轮次 2026-12-13：图片粘贴导入 + 拖放提示层卡死
+
+### 目标
+
+本人两条：小红书复制的图 Ctrl+V 没进笔记；点图片会弹出一个关不掉的「松开…」层。
+根因两个：剪贴板里的纯位图此前没有任何代码处理；拖放提示层被应用内拖图片触发之后收不到结束事件。
+产品口径（根因、验收表、默认值、遗留）在产品日记 `产品TODO.md` 的 W5.8 与 `PRD-图片粘贴导入.md`，
+工程约束在 `AGENTS.md`「图片导入约定」。这一轮没有新增领域事件，也没有动内核契约。
+
+### Tasks
+
+- [x] T1 后端契约 `backend.fetchRemoteImage(url)` → `{ base64, mime }`，桌面与开发后端各一份、同一套规则：Rust 命令 `fetch_remote_image`（阻塞下载放线程池、显式关掉自动跟随重定向、逐跳校验）；`scripts/remote-image.mjs` + dev-server 端点 `remote-image`。只放行公网 http/https，25 MB / 20 秒 / 5 跳 · evidence: `cargo test --lib` 9 passed（新增 `remote_url_only_public_http`、`download_remote_image_rules`），`--ignored` 的真实公网下载 1 条通过；`npm run test:remote-image` 2 条
+- [x] T2 应用层 `asset-service`：`importImage(blob, name)`（`lib/imageBlob.ts` 按文件头认格式，bmp / ico / avif 转 PNG，不是图片就抛错）、`localizeImage(url)`（同地址并发只下载一次）；`lib/stamp.ts` 给没信息量的文件名配时间戳 · evidence: 隔离仓库里位图落 `attachments/image-20261213-HHmmss.png`，ico / bmp 落盘后文件头是 PNG、后缀 `.png`
+- [x] T3 编辑器 `Editor.tsx` + 新 `components/imagePaste.ts`：`handlePaste` 认出图片文件并排队导入；滚动区 `onDrop` 按坐标落到插入点；右键菜单「粘贴」支持图片；`insertImage` + `caretAfterNode` 把光标放到图后面；失败提示条（重试 / 关闭） · evidence: PRD 第二节验收表 1–4、9–11、16、18
+- [x] T4 网页内容里的图片：`transformPastedHTML` 给外链 / 内联图打「待导入」标记（懒加载的 `data-src` 提前），图片节点加 `pending` 属性，节点视图调 `localizeImage` 后由 `settlePending` 换成库内路径；导入中 / 加载中 / 加载失败三种占位 · evidence: PRD 验收表 5–8、17、19
+- [x] T5 拖放提示层 `DropImport.tsx`：应用内拖图片整段忽略；`dragend` / `drop` 在 window 捕获阶段复位；2 秒没有新的拖动事件自动收起；图片节点视图在捕获阶段取消 `dragstart`，`ImageViewer` 的大图 `draggable={false}` · evidence: PRD 验收表 12–15
+- [x] T6 文案与样式：`i18n.tsx` 加 3 个词条；`styles.css` 加 `.img-ph*` 与主题变量 `--danger`（亮暗各一） · evidence: `check:i18n` ✓ 450 key；`check:theme` ✓
+- [x] T7 `remote-image` 测试接进 CI（`.github/workflows/check.yml` 的 review 作业），照例做注入测试 · evidence: 去掉内网拦截那半句 → `node --test scripts/remote-image.test.mjs` 两条全红；还原后两条全绿，`cmp` 与备份逐字节一致
+- [x] T8 文档：`AGENTS.md`（分层现状里的 asset-service、「图片导入约定」、配套门禁）、本文件；产品日记的 PRD 与 TODO 打勾 · evidence: 三处已改
+- [x] T9 门禁（在最终代码上重跑） · evidence: `npm run typecheck` 0；`npm run lint` 0 error（79 warnings = 基线）；`check:i18n` ✓ 450 key + 1 插件词典；`check:theme` ✓；`check:kernel` ✓ 116 条；`test:remote-image` ✓ 2 条；`npx vite build` ✓；`cargo test --lib` 9 passed
+- [ ] T10 并入 `main` —— 代码已在 2026-12-14 的提交里推到远程分支 `feat/plugin-kernel-m1`；并入 `main` 等本人发话
+
+### 遗留
+
+- ~~没有在真实桌面窗口里按过 Ctrl+V~~（2026-12-14 已在真实桌面窗口里验过，见上一轮 T11–T13）当时只有浏览器模式端到端、Rust 单测和一次真实公网下载。
+- ~~右键菜单「粘贴」依赖 `navigator.clipboard.read()` 的读取权限，桌面端可能静默无效~~（2026-12-14 已修，见上一轮 T12–T13）实测根因是请求一直挂着，不是被拒绝。
+- ~~白板里「选图片」的上传仍走 `assets.saveImage`~~（2026-12-14 已改走 `importImage` 并配失败提示，见上一轮 T14）。
+- 内网拦截只认主机名字面量，域名解析后才落到内网的拦不住。
+- 导入期间切走笔记或关栏：文件已进附件但不插入，留下一个没人引用的附件。
+
+---
+
+## 轮次 2026-12-13：删样板插件 + 侧栏的主区视图入口带名字
+
+### 目标
+
+本人三条：左下角的插件入口删掉（图标后面还跟着一个「0」）；所有测试用的样板插件全部删除；
+分不清侧栏顶部哪个是 Linear、哪个是 Workflowy。产品口径在产品日记 `产品TODO.md` 的 M1.5 与 `PRD-插件系统内核.md`。
+
+### Tasks
+
+- [x] V1 删除 `src/plugins/dev-sample/`，清单只剩 `task-board`（开发构建与生产构建同一个清单） · evidence: `ls src/plugins` → `index.ts` + `task-board/`；`grep -rn "dev-sample\|devSample" src scripts eslint.config.js` → 0；`vite build` 后 `grep -l "dev-sample" dist/assets/*.js` → 无；`check:i18n` → 插件词典 1 份
+- [x] V2 侧栏顶部：主区视图入口从那一条带里挪到带的下方，图标 + 名字（`Workflowy` / `任务看板`）。原因：提示气泡早已按需求全局去掉，带里只剩三个没名字的图标 · evidence: 隔离 `devvault` 真实鼠标：点两行各开对应标签、激活态跟着走；从搜索按钮 Tab 三下到「任务看板」按回车能开；设置里停用看板插件 → 这一行动态消失、启用 → 回来；浅色 / 深色 / 纸张三张截图逐张看过
+- [x] V3 左下角没有插件入口、设置里没有样板插件 · evidence: `.vault-bar button` 只剩仓库菜单与设置齿轮；设置「插件」页只列「需求任务看板 · task-board · 0.2.0 · 运行中」，页内搜不到「样例」「dev-sample」
+- [x] V4 文档同步：`AGENTS.md`（插件层只放正式插件、底栏不给插件放按钮）、`docs/plugin-architecture.md`（插件层现状） · evidence: 两处已改
+- [x] V5 门禁 · evidence: `npm run typecheck` 0；`npm run lint` 0 error（79 warnings = 基线）；`check:i18n` ✓ 447 key + 1 插件词典；`check:theme` ✓；`check:kernel` ✓ 116 条；`npx vite build` ✓
+- [ ] V6 并入 `main` —— 代码已在 2026-12-14 的提交里推到远程分支 `feat/plugin-kernel-m1`；并入 `main` 等本人发话
+
+### 遗留
+
+- `ui.registerButton` 的两个落点（`sidebar-bottom`、`title-right`）还在契约里，没有删，只是现在没有插件使用；本人明确不要底栏上出现插件入口，以后要用先问。
+- 只在浏览器模式验过，没在打包后的桌面应用里点。
+
+---
+
+## 轮次 2026-12-12：属性面板视觉重做（本人：「毫无审美」）
+
+### 目标
+
+属性面板并进 `main` 之后本人评价「毫无审美」。没有点名哪里，按时间点当作属性面板处理：沿用本人认可过的看板抽屉的视觉语言整块重做，
+再把每个交互用真实鼠标键盘走一遍、三套主题逐个状态看截图。产品侧的取舍、对比图说明和完整证据在产品日记
+`PRD-笔记属性与类型.md` 第八节与 5.5、`产品TODO.md` 的 W5.7。这一轮没有改分层、事件和内核契约。
+
+### Tasks
+
+- [x] Q1 面板与属性行：`styles.css` 的 `.props-*` 整块重写（浮起的圆角卡片 + 遮罩 + 进出场动效；头部「属性 / 文件名 / 表单-源码分段开关 / ×」；行去横线，幽灵输入框，「⋯」悬停才出现） · evidence: `check:theme` ✓（只用既有变量）；浅色 / 深色 / 纸张各 5 个状态截图逐张看过
+- [x] Q2 值组件换样子：拨杆开关、整行可点的日期触发器、悬停才出 × 的标签块、收起成摘要的数组 / 对象（行下展开）、「添加属性」幽灵按钮（点开「名字 | 值 | ＋」）、源码模式圆角框 + 取消 / 保存 + 报错条 + 「已保存」提示 · evidence: 隔离 `devvault` 真实鼠标键盘 20 组，见 PRD 5.5
+- [x] Q3 日期组件中文化：`WfDatePicker` 加可选的 `labels`（不传是英文，Home 大纲行为不变）；`i18n.tsx` 加 13 个键 · evidence: `check:i18n` ✓ 447 key + 2 插件词典；组件里敲 `今天` 回车 → 磁盘 `"2026-12-12"`
+- [x] Q4 回归查出并修掉的 11 处：日期组件点开后拿不到焦点（`visibility: hidden` 里的 `autoFocus` 无效）；在组件里回车选完又被点开（浏览器按回车的默认行为点了刚拿到焦点的按钮 → 输入框里回车 `preventDefault`）；下拉盖住输入框（`FloatBox` 从存矩形改成认锚点元素、每次渲染重量）；标签折行时键名和「⋯」错位；清单没画出来时 Esc 要多按一次；属性名清单把「回车新建」排在第一项；标签篇数滞后（`property-service` 落盘后作废共用的索引，标签写完再拉一次）；提示条被旧计时器收走；源码没保存时按 Esc 丢草稿；源码框与保存 / 取消之后的焦点；取消不清报错 · evidence: 每一处修后单独重测，见 PRD 5.5 的表
+- [x] Q5 门禁 · evidence: `npm run typecheck` 0；`npm run lint` 0 error（79 warnings = 基线）；`check:i18n` ✓ 447 key + 2 插件词典；`check:theme` ✓；`check:kernel` ✓ 116 条；`npx vite build` ✓（没动 Rust，`cargo` 没重跑）
+- [ ] Q6 并入 `main` —— 代码已在 2026-12-14 的提交里推到远程分支 `feat/plugin-kernel-m1`；并入 `main` 等本人发话
+
+### 遗留
+
+- 只在浏览器模式（web 后端）里验过，没在打包后的桌面应用里点。
+- 添加属性那一行的日历按钮点开后焦点留在名字框，想在组件里敲日期要先点它的输入框。
+- 面板滚动时浮层跟着走：代码里监听了滚动，驱动的工具没有滚轮指令，没有自动化验证。
+- 浏览器通道（IAB）当时连不上，这一轮是用自己起的无头 Chrome 经调试协议测的；临时驱动脚本测完已删，下次要重新写（做法记在 PRD 第七节）。
+
+---
+
 ## 轮次 2026-12-11：笔记属性原子化 + 隐藏 + Linear 不开笔记不露属性 + 属性面板三组件
 
 ### 目标

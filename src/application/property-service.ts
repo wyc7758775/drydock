@@ -59,6 +59,7 @@ export class PropertyService {
     const next = patchFrontmatter(raw, patch);
     if (next === raw) return;
     await this.notes.saveContent(path, next);
+    this.indexRequest = null;
     this.announceVisibility(path, before.data?.hidden, splitFrontmatter(next).data?.hidden);
   }
 
@@ -73,6 +74,7 @@ export class PropertyService {
     const next = replaceFrontmatterText(raw, text);
     if (next === raw) return;
     await this.notes.saveContent(path, next);
+    this.indexRequest = null;
     this.announceVisibility(path, before.data?.hidden, splitFrontmatter(next).data?.hidden);
   }
 
@@ -108,7 +110,8 @@ export class PropertyService {
   }
 
   /** 全库属性索引（属性名 + 标签各用到多少篇笔记）。面板里两个下拉各要一次：
-   *  片刻内的重复请求共用同一次全库扫描，过后作废重取，不留会过期的常驻副本 */
+   *  片刻内的重复请求共用同一次全库扫描，过后作废重取，不留会过期的常驻副本。
+   *  自己刚落过盘就立刻作废：否则刚加 / 刚删的标签，清单里的篇数会按旧的一份再显示一小会儿 */
   private indexRequest: { at: number; promise: Promise<FrontmatterIndex> } | null = null;
 
   private vaultIndex(): Promise<FrontmatterIndex> {

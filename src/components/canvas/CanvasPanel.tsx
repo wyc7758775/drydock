@@ -1081,6 +1081,7 @@ function ImagePicker({
   const { assets } = useDomain();
   const [items, setItems] = useState<{ name: string; path: string }[] | null>(null);
   const [q, setQ] = useState("");
+  const [fail, setFail] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -1104,10 +1105,16 @@ function ImagePicker({
   const lower = q.trim().toLowerCase();
   const hits = (items ?? []).filter((im) => !lower || im.name.toLowerCase().includes(lower)).slice(0, 8);
 
+  // 和编辑器粘贴走同一条路：按文件头认格式，后端存不下的（bmp / ico…）转成 PNG，不是图片就留在这里报错
   const upload = async (file: File) => {
-    const base64 = await fileToBase64(file);
-    const path = await assets.saveImage(file.name, base64);
-    onPick(path);
+    setFail(false); // 重新选了文件：上一条的失败提示先收起
+    try {
+      onPick(await assets.importImage(file, file.name));
+      setFail(false);
+    } catch (err) {
+      console.error("白板图片导入失败", err);
+      setFail(true);
+    }
   };
 
   return (
@@ -1127,6 +1134,8 @@ function ImagePicker({
           e.stopPropagation();
         }}
       />
+      {/* 失败提示放在滚动区外面：图片多的时候列表会滚动，排在列表末尾就看不见了 */}
+      {fail && <div className="cv-picker-fail">{t("imageImportFail")}</div>}
       <div className="cv-picker-list">
         <button
           className="slash-item"
@@ -1174,15 +1183,6 @@ function ImagePicker({
       />
     </div>
   );
-}
-
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result).split(",")[1] ?? "");
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(file);
-  });
 }
 
 // ---------- 主面板 ----------
@@ -1450,8 +1450,9 @@ function CanvasBoard({ src, active, onClose }: Props) {
       if (!active) return; // 标签常驻：非活动面板不响应，避免关错标签
       if (e.key !== "Escape") return;
       const el = e.target as HTMLElement | null;
-      // 卡片文本编辑 / 标签编辑中的 Esc：先退出编辑（blur 即提交），不穿透
-      if (el && el.closest && el.closest("textarea, input")) {
+      // 卡片文本编辑 / 标签编辑中的 Esc：先退出编辑（blur 即提交），不穿透。
+      // 选择器（图片 / 笔记）的搜索框不算编辑：它归下面「选择器」那一级，一次 Esc 就关掉
+      if (el && el.closest && el.closest("textarea, input") && !el.closest(".cv-picker")) {
         e.preventDefault();
         e.stopPropagation();
         (el as HTMLElement).blur();

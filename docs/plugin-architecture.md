@@ -319,6 +319,13 @@ export interface Plugin {
 **还没建**（空注册表是负债，等有使用者再加）：按文件扩展名认领的 `match` 视图、`menus`、`slash`、`commands`、
 `exporters`、`workflows`、`proc.spawn`、`dialog / shell / notify`。
 
+> 插件层现状（2026-12-13）：
+> - `src/plugins/` 只有正式插件（`task-board`）。开发期样例插件 `dev-sample` 已按本人要求删除——它在界面上留下了
+>   底栏的「图标 + 0」按钮、顶部带里的第三个图标和一页设置，本人认不出哪个是 Workflowy、哪个是看板。**不要再加样板插件**；
+>   契约验收走 `npm run check:kernel`，脚本里的假插件不进界面。
+> - 常驻按钮的两个落点（`sidebar-bottom`、`title-right`）现在没有使用者。契约没动，但**往底栏加按钮之前先问本人**。
+> - 主区视图入口（`navEntry`）由 `Sidebar` 画在顶部那一条带的下方，图标 + 名字；提示气泡已全局去掉，所以名字必须可见。
+
 > 事件补充（2026-12-08）：`domain/events.ts` 新增 `noteContentSaved`（载荷仅 `{ path }`），由 `NoteService.saveContent` 发出，供任务看板与未来的同步插件订阅。
 
 > 属性补充（2026-12-11，`HOST_API` 仍是 1，只加不改）：

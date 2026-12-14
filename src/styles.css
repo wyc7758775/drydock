@@ -26,6 +26,8 @@
   --code-block-bg: #1c1917;
   --code-block-border: transparent;
   --danger-bg: #fef2f2;
+  /* 出错文字（图片加载失败的占位等）：--danger-bg 只是底色，文字要自己有一档 */
+  --danger: #b91c1c;
   --tip-bg: #1c1917;
   --tip-fg: #fafaf9;
   --shadow-card: 0 8px 28px rgb(0 0 0 / 0.13);
@@ -88,6 +90,7 @@ html[data-theme="dark"] {
   --search-hit-bg: rgb(250 204 21 / 0.22);
   --code-block-border: var(--line);
   --danger-bg: rgb(220 38 38 / 0.15);
+  --danger: #f87171;
   --tip-bg: #3f3a37;
   --tip-fg: #fafaf9;
   --shadow-card: 0 8px 28px rgb(0 0 0 / 0.45);
@@ -175,6 +178,43 @@ html[data-theme="dark"] ::selection {
   background: var(--surface);
   color: var(--ink);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+}
+/* 顶部带下面的主区视图入口（Workflowy / 插件视图）：图标 + 名字。
+   提示气泡已全局去掉，只放图标认不出哪个是哪个；侧栏最窄 190px，名字放不进上面那一条带 */
+.side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 8px 6px;
+}
+.side-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  text-align: left;
+  transition: background-color 0.13s ease, color 0.13s ease, box-shadow 0.13s ease;
+}
+.side-nav-item:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.side-nav-item.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+}
+.side-nav-label {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  letter-spacing: var(--track-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* 标签图标（目标同款：16px 图标块，距左 8px） */
 .tab-icon {
@@ -373,6 +413,7 @@ body.resizing .side-anim {
 .btn-ghost:active,
 .top-icon-btn:active,
 .side-tab:active,
+.side-nav-item:active,
 .seg-item:active,
 .vault-bar > button:active,
 .vault-menu-btn:active {
@@ -1199,6 +1240,81 @@ body {
 }
 .excalidraw-fig img {
   cursor: pointer;
+}
+
+/* 图片没到位时的占位（导入中 / 读本地文件 / 加载失败）：图片该在的位置先留一块，失败看得见。
+   外层 .img-resize-wrap 的 line-height 是 0，这里的行高要自己写 */
+.img-ph {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 240px;
+  max-width: 100%;
+  min-height: 132px;
+  padding: 22px 28px;
+  overflow: hidden;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-hover);
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: none;
+  cursor: default;
+}
+.img-ph-broken {
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.img-ph-icon svg {
+  width: 22px;
+  height: 22px;
+}
+.img-ph-src {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-size: 0.72rem;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.img-ph-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: img-ph-spin 0.8s linear infinite;
+}
+.img-ph-skeleton {
+  width: 72px;
+  height: 48px;
+  border-radius: 6px;
+  background: var(--line);
+  animation: img-ph-pulse 1.2s ease-in-out infinite;
+}
+@keyframes img-ph-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes img-ph-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .img-ph-spinner,
+  .img-ph-skeleton {
+    animation: none;
+  }
 }
 
 /* ---------- 斜杠命令菜单 ---------- */
@@ -3151,6 +3267,13 @@ html[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
   padding: 10px 8px;
   font-size: 0.8rem;
   color: var(--ink-faint);
+  text-align: center;
+}
+.cv-picker-fail {
+  margin-top: 4px;
+  padding: 6px 8px;
+  font-size: 0.8rem;
+  color: var(--danger);
   text-align: center;
 }
 
@@ -5267,10 +5390,7 @@ html[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
 }
 
 
-/* 侧栏：Home 常驻按钮 + 节点搜索分区 */
-.side-tab-home {
-  margin-right: 2px;
-}
+/* 侧栏：Home 节点搜索分区 */
 .home-node-row {
   display: block;
   width: 100%;
@@ -8858,76 +8978,78 @@ html[data-theme="dark"] {
   }
 }
 
-/* ---------- 笔记属性面板（props-*）：编辑器菜单 / 文件树右键 / 插件共用的那一个 ---------- */
+/* ---------- 笔记属性面板（props-*）：编辑器菜单 / 文件树右键 / 插件共用的那一个 ----------
+   视觉语言对齐看板抽屉：淡色键名 + 幽灵输入框（悬停浅底、聚焦一圈强调色），没有逐行分隔线 */
 .props-mask {
   position: fixed;
   inset: 0;
   z-index: 150;
-  background: rgb(0 0 0 / 0.14);
-  animation: props-fade-in 160ms ease-out both;
+  background: rgb(0 0 0 / 0.26);
+  animation: props-mask-in 160ms ease-out both;
 }
 .props-mask.is-closing {
-  animation: props-fade-out 160ms ease-in both;
-  pointer-events: none;
+  animation: props-mask-out 160ms ease-in both;
 }
 .props-drawer {
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  top: 10px;
+  right: 10px;
+  bottom: 10px;
+  width: 384px;
   display: flex;
-  width: min(420px, 94vw);
   flex-direction: column;
-  border-left: 1px solid var(--line);
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
-  animation: props-slide-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 18px 48px rgb(0 0 0 / 0.24),
+    0 2px 8px rgb(0 0 0 / 0.08);
+  animation: props-drawer-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 .props-drawer.is-closing {
-  animation: props-slide-out 200ms ease-in both;
+  pointer-events: none;
+  animation: props-drawer-out 180ms ease-in both;
 }
-@keyframes props-fade-in {
+@keyframes props-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(20px) scale(0.99);
+  }
+}
+@keyframes props-drawer-out {
+  to {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+@keyframes props-mask-in {
   from {
     opacity: 0;
   }
-  to {
-    opacity: 1;
-  }
 }
-@keyframes props-fade-out {
-  from {
-    opacity: 1;
-  }
+@keyframes props-mask-out {
   to {
     opacity: 0;
   }
 }
-@keyframes props-slide-in {
-  from {
-    transform: translateX(100%);
-  }
-  to {
-    transform: none;
-  }
-}
-@keyframes props-slide-out {
-  from {
-    transform: none;
-  }
-  to {
-    transform: translateX(100%);
-  }
-}
+
+/* 头部：标题 + 文件名 + 表单/源码分段开关 + 关闭 */
 .props-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 10px 10px 16px;
+  height: 46px;
+  padding: 0 10px 0 16px;
+  flex: none;
   border-bottom: 1px solid var(--line);
 }
 .props-title {
+  flex: none;
   font-size: 0.9rem;
   font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--ink);
 }
 .props-path {
@@ -8936,98 +9058,411 @@ html[data-theme="dark"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   color: var(--ink-faint);
 }
-.props-bar {
-  display: flex;
+.props-seg {
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--line);
+  gap: 1px;
+  padding: 2px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
 }
+.props-seg-btn {
+  height: 20px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 0.74rem;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
+}
+.props-seg-btn:hover:not(:disabled) {
+  color: var(--ink);
+}
+.props-seg-btn.on {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.props-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
+}
+.props-icon-btn:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.props-error {
+  margin: 10px 16px 0;
+  padding: 8px 10px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--danger-bg);
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+.props-toast {
+  position: absolute;
+  left: 50%;
+  /* 落在源码模式底部那排按钮的上方，不压着按钮 */
+  bottom: 62px;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 0.75rem;
+  box-shadow: var(--shadow-card);
+  pointer-events: none;
+  animation: ctx-in 0.12s ease;
+}
+
+/* 属性行：键名 | 值 | 悬停才出现的「更多」；提示文字独占一行 */
 .props-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px 16px 20px;
-}
-.props-error {
-  padding: 8px 16px;
-  font-size: 0.78rem;
-  color: rgb(220 38 38 / 0.9);
+  padding: 10px 10px 14px 16px;
 }
 .props-empty {
-  padding: 18px 0;
+  padding: 4px 0 8px;
+  font-size: 0.8rem;
+  color: var(--ink-faint);
+}
+.props-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .props-row {
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr) 26px;
-  align-items: start;
-  gap: 6px;
-  padding: 4px 0;
-  border-bottom: 1px solid var(--line);
+  grid-template-columns: minmax(0, 104px) minmax(0, 1fr) 24px;
+  column-gap: 10px;
+  row-gap: 6px;
+  align-items: center;
+  min-height: 32px;
+  margin: 0 -4px 0 -8px;
+  padding: 2px 4px 2px 8px;
+  border-radius: 8px;
 }
-.props-row-new {
-  margin-top: 12px;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 26px;
-  border-bottom: none;
+.props-row:hover {
+  background: color-mix(in srgb, var(--ink) 3.5%, transparent);
 }
 .props-key {
-  padding: 7px 0;
+  /* 值折成多行时（标签多）键名跟第一行走，不居中到整行 */
+  align-self: start;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 0.8rem;
-  color: var(--ink-soft);
-  word-break: break-all;
+  color: var(--ink-faint);
 }
+.props-val {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 28px;
+}
+.props-hint {
+  grid-column: 1 / -1;
+  padding: 0 0 4px;
+  font-size: 0.72rem;
+  color: var(--ink-faint);
+}
+
+/* 幽灵输入框：平时就是一行文字，聚焦一圈强调色（与看板抽屉同款）。
+   悬停底色只留给整行（.props-row:hover），控件自己不再叠一层 */
 .props-input {
   width: 100%;
-  padding: 6px 8px;
+  height: 28px;
+  min-width: 0;
+  padding: 0 8px;
+  margin-left: -8px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   color: var(--ink);
-  font-size: 0.85rem;
+  font-size: 0.833rem;
   outline: none;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+.props-input:focus {
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 2px var(--active-bg);
 }
 .props-input::placeholder {
   color: var(--ink-faint);
 }
-.props-input:hover {
-  background: var(--surface-hover);
+.props-combo {
+  min-width: 0;
 }
-.props-input:focus {
-  border-color: var(--line-strong);
-  background: var(--paper);
-}
-textarea.props-input {
-  resize: vertical;
-  min-height: 84px;
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  line-height: 1.5;
-}
-.props-source {
-  min-height: 280px;
-}
-.props-check {
-  display: flex;
+
+/* 值的触发器（日期 / 收起的多行值）：和幽灵输入框同一套尺寸 */
+.props-trigger {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 0;
-  font-size: 0.85rem;
+  gap: 6px;
+  height: 28px;
+  max-width: 100%;
+  padding: 0 8px;
+  margin-left: -8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   color: var(--ink);
+  font-size: 0.833rem;
+  cursor: pointer;
+  outline: none;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
 }
-.props-del {
-  margin-top: 3px;
+.props-trigger:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--active-bg);
 }
-.props-hint {
-  grid-column: 2 / -1;
-  padding-bottom: 6px;
-  font-size: 0.72rem;
+.props-trigger.is-empty {
   color: var(--ink-faint);
 }
-/* 值一格：输入框 + 日历按钮（日期值 / 新加属性那行才有） */
+.props-trigger-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.props-ico {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--ink-faint);
+}
+.props-static {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.833rem;
+  color: var(--ink-faint);
+}
+
+/* 开关值：拨杆 */
+.props-switch {
+  position: relative;
+  width: 30px;
+  height: 18px;
+  margin-left: -6px;
+  flex: none;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 20%, transparent);
+  cursor: pointer;
+  transition: background 0.16s ease;
+}
+.props-switch.is-on {
+  background: var(--accent);
+}
+.props-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.props-switch.is-on .props-switch-knob {
+  transform: translateX(12px);
+}
+
+/* 展开的多行值：行下的 YAML 编辑框 */
+.props-block {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-height: 84px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  line-height: 1.6;
+  tab-size: 2;
+  resize: none;
+  outline: none;
+}
+.props-block:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--active-bg);
+}
+
+/* 行尾「更多」（删除在它的菜单里）：悬停或聚焦这一行才出现。
+   固定在第一行第三列：多行值展开时编辑框排在它下面，不把它挤走 */
+.props-more {
+  grid-column: 3;
+  grid-row: 1;
+  align-self: start;
+  margin-top: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 0.12s ease,
+    background 0.12s ease,
+    color 0.12s ease;
+}
+.props-row:hover .props-more,
+.props-row:focus-within .props-more,
+.props-more.is-add {
+  opacity: 1;
+}
+.props-more:hover {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: var(--ink);
+}
+
+/* 标签多选 */
+.props-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.props-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 5px 0 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  font-size: 0.767rem;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.props-tag-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 0.12s ease,
+    background 0.12s ease,
+    color 0.12s ease;
+}
+.props-tag:hover .props-tag-x,
+.props-tag-x:focus-visible {
+  opacity: 1;
+}
+.props-tag-x:hover {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+  color: var(--ink);
+}
+/* 标签输入框跟着内容伸缩：空着时只占一小截 */
+.props-tag-input {
+  width: auto;
+  min-width: 72px;
+  max-width: 100%;
+  margin-left: 0;
+  field-sizing: content;
+}
+
+/* 「添加属性」：平时是一行幽灵按钮；点开后名字占满一行，名字非空时变成「名字 | 值 | ＋」同一行。
+   名字下拉挂在名字输入框下方，不会盖住同一行的值 */
+.props-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  height: 30px;
+  margin: 6px 0 0 -8px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
+}
+.props-add:hover,
+.props-add:focus-visible {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.props-row-new {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 24px;
+  margin-top: 6px;
+}
+.props-row-new .props-combo {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+.props-row-new.has-name .props-combo {
+  grid-column: 1;
+}
+.props-row-new .props-more {
+  grid-column: 3;
+  grid-row: 1;
+}
+.props-new-value {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
 .props-value {
   display: flex;
   align-items: center;
@@ -9036,21 +9471,9 @@ textarea.props-input {
 }
 .props-value .props-input {
   flex: 1;
-  min-width: 0;
 }
-.props-cal {
-  flex-shrink: 0;
-  opacity: 0.7;
-}
-.props-row:hover .props-cal,
-.props-value:focus-within .props-cal,
-.props-cal:hover {
-  opacity: 1;
-}
-.props-combo {
-  min-width: 0;
-}
-/* 挂在 body 上的浮层（属性名下拉 / 日期选择器）：要盖过面板的遮罩 */
+
+/* 挂在 body 上的浮层（属性名下拉 / 日期选择器）：和应用菜单同一套外观 */
 .props-pop {
   position: fixed;
   z-index: 160;
@@ -9058,17 +9481,22 @@ textarea.props-input {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
-  box-shadow: var(--shadow-card);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.16);
+  animation: ctx-in 0.12s ease;
 }
 .props-pop.is-bare {
   border: 0;
   background: transparent;
   box-shadow: none;
+  animation: none;
 }
 .props-pop .wf-picker {
   position: static;
 }
 .props-combo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   max-height: 280px;
   padding: 4px;
   overflow-y: auto;
@@ -9076,80 +9504,87 @@ textarea.props-input {
 .props-combo-item {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  padding: 6px 8px;
-  border-radius: 6px;
-  font-size: 0.82rem;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
   color: var(--ink);
+  font-size: 0.833rem;
   text-align: left;
+  cursor: pointer;
 }
 .props-combo-item.is-hi {
   background: var(--surface-hover);
 }
 .props-combo-key {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .props-combo-count {
-  flex-shrink: 0;
+  flex: none;
   font-size: 0.72rem;
   color: var(--ink-faint);
 }
-.props-combo-create {
+.props-combo-create .props-combo-key {
   color: var(--ink-soft);
 }
-/* 标签多选：可删的标签块 + 行内输入框 */
-.props-tags {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-}
-.props-tags .props-combo {
+
+/* 源码模式：整段 YAML 在一个圆角框里，底部是保存 / 取消 */
+.props-source-wrap {
   flex: 1;
-  min-width: 110px;
-}
-.props-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  max-width: 100%;
-  padding: 2px 4px 2px 9px;
-  border-radius: 999px;
-  background: var(--surface-hover);
-  font-size: 0.8rem;
-  color: var(--ink);
-  white-space: nowrap;
-}
-.props-tag-x {
+  min-height: 0;
   display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 16px;
+}
+.props-source {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.65;
+  tab-size: 2;
+  resize: none;
+  outline: none;
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+.props-source:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--active-bg);
+}
+.props-source::placeholder {
   color: var(--ink-faint);
 }
-.props-tag-x:hover {
-  background: var(--line);
-  color: var(--ink);
+.props-source-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: none;
 }
-.props-tag-input {
-  padding-left: 4px;
-}
-/* 新加属性那行的标签多选：占满值一格和加号一格 */
-.props-row-tags {
-  grid-column: 2 / -1;
-  min-width: 0;
-}
+
 @media (prefers-reduced-motion: reduce) {
   .props-mask,
-  .props-drawer {
+  .props-drawer,
+  .props-switch,
+  .props-switch-knob,
+  .props-more,
+  .props-tag-x {
     animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }

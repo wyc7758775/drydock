@@ -1,9 +1,14 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import type { Editor } from "@tiptap/core";
+import type { Node as PMNode } from "@tiptap/pm/model";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
 import Image from "@tiptap/extension-image";
 import { NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
 import { backend } from "../backend";
+import { useDomain } from "../kernel";
 import { isExcalidrawSrc, pngSibling, safeDecode } from "../lib/markdown";
 import { downloadDataUrl, extOfDataUrl } from "../lib/download";
+import { PENDING_ATTR, caretAfterNode, pasteEndsWithImage } from "./imagePaste";
 import { showContextMenu } from "./ContextMenu";
 import { useSettings } from "../i18n";
 import { I } from "./icons";
@@ -36,28 +41,66 @@ export function emitViewImage(src: string) {
   window.dispatchEvent(new CustomEvent(VIEW_IMAGE_EVENT, { detail: src }));
 }
 
+/** 把文档里「还是这个地址、还在等导入」的图片节点改成 to。按内容找而不是按位置：
+ *  下载期间用户在上面敲了字，位置早就不对了。不进撤销历史：撤销粘贴时整张图一起走 */
+function settlePending(editor: Editor, from: string, to: string) {
+  if (editor.isDestroyed) return;
+  const { doc, tr } = editor.state;
+  let changed = false;
+  doc.descendants((n: PMNode, pos: number) => {
+    if (n.type.name === "image" && n.attrs.pending === true && n.attrs.src === from) {
+      tr.setNodeMarkup(pos, undefined, { ...n.attrs, src: to, pending: false });
+      changed = true;
+    }
+    return !n.isLeaf;
+  });
+  if (changed) editor.view.dispatch(tr.setMeta("addToHistory", false));
+}
+
 /** 图片节点：单击选中（四角拖拽缩放，Delete 删除），双击打开阅览器；
- *  .excalidraw 显示为可编辑画板卡片（锁定时纯展示） */
+ *  .excalidraw 显示为可编辑画板卡片（锁定时纯展示）。
+ *  不能从图片上起原生拖拽（在捕获阶段取消 dragstart）：内嵌 WebView 里这种拖拽一起动就被中止，
+ *  留下的只有卡死的拖放提示层，浏览器里则会把被拖的那张图当成外部文件再导入一份 */
 function ImageView({ node, editor, selected, deleteNode, updateAttributes, getPos }: any) {
   const { t } = useSettings();
+  const { assets } = useDomain();
   const raw: string = node.attrs.src ?? "";
   const src = safeDecode(raw);
   const { rev, locked } = useContext(EditorStateContext);
   const [url, setUrl] = useState<string | null>(null);
   const [state, setState] = useState<"loading" | "empty" | "noPng" | "ready">("loading");
+  const [broken, setBroken] = useState(false); // 外链图没加载出来
   const [dragW, setDragW] = useState<number | null>(null); // 拖拽过程中的宽度
   const isFig = isExcalidrawSrc(src);
+  // 刚粘贴进来、还没落到本地附件的外链 / 内联图
+  const pending = !isFig && node.attrs.pending === true;
   const displayW = dragW ?? (node.attrs.width ? Number(node.attrs.width) : null);
 
   useEffect(() => {
     let dead = false;
     (async () => {
       if (!isFig) {
+        if (pending) {
+          try {
+            const path = await assets.localizeImage(src);
+            if (!dead) settlePending(editor, src, path);
+          } catch (err) {
+            console.error("外链图片落本地失败", err);
+            if (!dead) settlePending(editor, src, src); // 拉不回来就留着原地址当外链显示
+          }
+          return;
+        }
         try {
           const { base64, mime } = await backend.readAssetBase64(src);
-          if (!dead) setUrl(`data:${mime};base64,${base64}`);
+          if (!dead) {
+            setBroken(false);
+            setUrl(`data:${mime};base64,${base64}`);
+          }
         } catch {
-          if (!dead) setUrl(src); // 外链图片等
+          if (!dead) {
+            setBroken(false);
+            setUrl(src); // 外链图片等
+          }
         }
         return;
       }
@@ -89,7 +132,7 @@ function ImageView({ node, editor, selected, deleteNode, updateAttributes, getPo
     return () => {
       dead = true;
     };
-  }, [src, rev, isFig]);
+  }, [src, rev, isFig, pending, assets, editor]);
 
   /** 单击：选中节点（出现缩放手柄，Delete 可删） */
   const selectNode = (e: React.MouseEvent) => {
@@ -131,38 +174,76 @@ function ImageView({ node, editor, selected, deleteNode, updateAttributes, getPo
 
   if (!isFig) {
     const dataUrl = url ?? src;
+    // 图片没到位时的三种占位：导入中 / 读本地文件 / 外链没加载出来。失败看得见，不再是一块空白
+    const waiting = pending || url === null || broken;
     return (
-      <NodeViewWrapper>
+      <NodeViewWrapper onDragStartCapture={(e: React.DragEvent) => e.preventDefault()}>
         <span
           className={`img-resize-wrap ${selected ? "img-selected" : ""}`}
           style={displayW ? { width: displayW } : undefined}
+          onClick={selectNode}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            showContextMenu(e.clientX, e.clientY, [
+              {
+                label: t("viewLarge"),
+                disabled: waiting,
+                onClick: () => emitViewImage(dataUrl),
+              },
+              {
+                label: t("downloadImage"),
+                disabled: waiting,
+                onClick: () =>
+                  void downloadDataUrl(
+                    safeDecode(raw).split("/").pop() || `image.${extOfDataUrl(dataUrl)}`,
+                    dataUrl
+                  ),
+              },
+              { separator: true },
+              { label: t("deleteImage"), danger: true, onClick: deleteNode },
+            ]);
+          }}
         >
-          <img
-            src={dataUrl}
-            data-src={raw}
-            alt={node.attrs.alt ?? ""}
-            title={locked ? t("imgTitleLock") : t("imgTitleEdit")}
-            style={displayW ? { width: "100%" } : undefined}
-            onClick={selectNode}
-            onDoubleClick={() => emitViewImage(dataUrl)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              showContextMenu(e.clientX, e.clientY, [
-                { label: t("viewLarge"), onClick: () => emitViewImage(dataUrl) },
-                {
-                  label: t("downloadImage"),
-                  onClick: () =>
-                    void downloadDataUrl(
-                      safeDecode(raw).split("/").pop() || `image.${extOfDataUrl(dataUrl)}`,
-                      dataUrl
-                    ),
-                },
-                { separator: true },
-                { label: t("deleteImage"), danger: true, onClick: deleteNode },
-              ]);
-            }}
-          />
+          {waiting ? (
+            <span
+              className={`img-ph ${broken ? "img-ph-broken" : ""} ${pending ? "img-ph-importing" : ""}`}
+              title={broken ? src : undefined}
+              aria-busy={pending || url === null ? "true" : undefined}
+            >
+              {broken ? (
+                <>
+                  <span className="img-ph-icon">{I.imageOff}</span>
+                  <span>{t("imgLoadFailed")}</span>
+                  {src.length > 160 ? (
+                    <span className="img-ph-src">{src.slice(0, 160)}…</span>
+                  ) : (
+                    <span className="img-ph-src">{src}</span>
+                  )}
+                </>
+              ) : pending ? (
+                <>
+                  <span className="img-ph-spinner" />
+                  <span>{t("imgImporting")}</span>
+                </>
+              ) : (
+                <span className="img-ph-skeleton" />
+              )}
+            </span>
+          ) : (
+            <img
+              src={dataUrl}
+              data-src={raw}
+              alt={node.attrs.alt ?? ""}
+              title={locked ? t("imgTitleLock") : t("imgTitleEdit")}
+              style={displayW ? { width: "100%" } : undefined}
+              // 图床的防盗链多半按 Referer 判：外链图不带 Referer 去取
+              referrerPolicy="no-referrer"
+              draggable={false}
+              onDoubleClick={() => emitViewImage(dataUrl)}
+              onError={() => setBroken(true)}
+            />
+          )}
           {selected && !locked && (
             <>
               <span className="img-handle tl" onPointerDown={(e) => startResize(e, -1)} />
@@ -285,6 +366,13 @@ export const CustomImage = Image.extend({
           attributes.width ? { width: attributes.width } : {},
         parseHTML: (element) => element.getAttribute("width") || null,
       },
+      // 刚粘进来、还没落到本地附件的外链 / 内联图（见 imagePaste.ts）：节点视图据此去下载并改写 src。
+      // 只活在编辑器里，不进 markdown——中途保存，磁盘上留下的也始终是合法的图片地址
+      pending: {
+        default: false,
+        parseHTML: (element: HTMLElement) => element.getAttribute(PENDING_ATTR) === "1",
+        renderHTML: (attributes) => (attributes.pending ? { [PENDING_ATTR]: "1" } : {}),
+      },
     };
   },
   addStorage() {
@@ -304,4 +392,20 @@ export const CustomImage = Image.extend({
   addNodeView() {
     return ReactNodeViewRenderer(ImageView);
   },
-});
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey("imagePasteCaret"),
+        appendTransaction: (trs, _old, state) => {
+          const sel = pasteEndsWithImage(trs, state);
+          if (!sel) return null;
+          const tr = state.tr;
+          caretAfterNode(tr, sel.from, sel.node.nodeSize);
+          // 不进撤销历史：撤销粘贴时连图带这个光标一起撤
+          return tr.setMeta("addToHistory", false);
+        },
+      }),
+    ];
+  },
+  // 内联 data: 图也要认成节点（默认丢弃）：粘贴网页里的内联图时先落本地，再把 src 换成库内路径
+}).configure({ allowBase64: true });

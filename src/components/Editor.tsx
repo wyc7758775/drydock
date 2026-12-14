@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Editor as TiptapEditor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import NoteToc from "./NoteToc";
 import { subtreeMarkdown } from "../outline/parse";
@@ -36,10 +37,44 @@ import ImageViewer, { type ViewerImage } from "./ImageViewer";
 import { showContextMenu } from "./ContextMenu";
 import { createSlashMenu } from "./SlashMenu";
 import { MermaidCodeBlock } from "./MermaidCodeBlock";
+import {
+  caretAfterNode,
+  dropEmptyParagraphsAroundImages,
+  imageFiles,
+  isExternalHtml,
+  markExternalImages,
+} from "./imagePaste";
 import { I } from "./icons";
 
 type SaveState = "saved" | "dirty" | "saving" | "error";
 type View = "note" | "publish";
+
+/** 插入图片，并把光标放到图后面的一段文字里。编辑器自带的 setImage 插完会让整张图留在「选中」状态，
+ *  接着打字就把图替换掉了。at 不给就插在当前选区 */
+function insertImage(editor: TiptapEditor, src: string, at?: number) {
+  const image = editor.schema.nodes.image.create({ src });
+  const sel = editor.state.selection;
+  let from = at ?? sel.from;
+  let to = at ?? sel.to;
+  // 落点的两条规则与编辑器自带的插入一致，不留多余的空行：
+  // 光标在空段落里 = 整段换成图；在一段文字的开头 = 图插在这一段前面
+  const $from = editor.state.doc.resolve(from);
+  if (from === to && $from.parent.isTextblock && !$from.parent.type.spec.code) {
+    if (!$from.parent.childCount) {
+      from -= 1;
+      to += 1;
+    } else if ($from.parentOffset === 0) {
+      from = Math.max(0, from - 1);
+    }
+  }
+  const tr = editor.state.tr.replaceWith(from, to, image);
+  let end = from;
+  tr.mapping.maps[tr.mapping.maps.length - 1]?.forEach((_s, _e, _newStart, newEnd) => {
+    end = Math.max(end, newEnd);
+  });
+  caretAfterNode(tr, end - image.nodeSize, image.nodeSize);
+  editor.view.dispatch(tr.scrollIntoView());
+}
 
 // 快捷键修饰键的显示名（苹果设备是 Command）
 const MOD_KEY = /mac|iphone|ipad|ipod/i.test(
@@ -48,6 +83,9 @@ const MOD_KEY = /mac|iphone|ipad|ipod/i.test(
 )
   ? "⌘"
   : "Ctrl+";
+
+/** 右键菜单「粘贴」等剪贴板读多久算读不到（毫秒）。到点只是先提示，读取结果晚到了照常贴 */
+const CLIPBOARD_READ_TIMEOUT = 2000;
 
 interface Props {
   initialPath: string;
@@ -148,6 +186,18 @@ export default function Editor({
 
   // 斜杠菜单里"图片/画板"两项的落点（延迟绑定到本组件的方法）
   const slashActionsRef = useRef<{ insertImage: () => void; insertScene: () => void } | null>(null);
+  // 粘贴 / 拖放处理是编辑器创建时登记的，拿不到后续渲染里的方法：经这个中转取最新的
+  const importRef = useRef<((blob: Blob, name: string, at?: number) => void) | null>(null);
+  // 这一次粘贴的内容是不是外部应用复制来的（见 imagePaste.ts 的 isExternalHtml）
+  const externalPasteRef = useRef(false);
+  // 这一篇笔记的编辑器是否还在（落盘期间切走笔记、关栏时为 true）
+  const goneRef = useRef(false);
+  useEffect(() => {
+    goneRef.current = false;
+    return () => {
+      goneRef.current = true;
+    };
+  }, []);
 
   titleRef.current = title;
 
@@ -286,6 +336,28 @@ export default function Editor({
     content: "",
     editorProps: {
       attributes: { class: "prose-note focus:outline-none", spellcheck: "false" },
+      // 剪贴板里的位图（截图、右键「复制图片」）和图片文件：存进附件后在光标处插入。
+      // 其余粘贴（含网页 HTML 里带的外链图，见 transformPastedHTML）交回编辑器默认行为
+      handlePaste: (_view, event) => {
+        const files = imageFiles(event.clipboardData);
+        if (!files.length) return false;
+        event.preventDefault();
+        for (const f of files) importRef.current?.(f, f.name);
+        return true;
+      },
+      // 图片文件落在正文：由滚动区的 onDrop 负责导入。这里只拦下编辑器的默认插入——
+      // 拖拽自带的 text/html 会被它当成一张外链图再插一次
+      handleDrop: (_view, event) => {
+        if (!imageFiles(event.dataTransfer).length) return false;
+        event.preventDefault();
+        return true;
+      },
+      transformPastedHTML: (html) => {
+        externalPasteRef.current = isExternalHtml(html);
+        return markExternalImages(html);
+      },
+      // 只整理外部内容：自己复制出来的片段里，图片旁的空段落可能是用户有意留的
+      transformPasted: (slice) => (externalPasteRef.current ? dropEmptyParagraphsAroundImages(slice) : slice),
       handleDOMEvents: {
         // 点击双链：目标存在则跳转（Ctrl/⌘+点击当前栏新标签，Ctrl+Shift+点击新栏）；已被删则当场重建并跳转
         click: (_view, event) => {
@@ -637,15 +709,85 @@ export default function Editor({
     };
   }, [insertExcalidraw]);
 
-  const insertImageFile = useCallback(
-    async (file: File) => {
+  // 图片导入排队：多张按来的顺序落盘、按顺序插入（并发时后完成的会插到前面）。
+  // at 是落点（拖放时按坐标算）；不给就插在当前光标。
+  // 落盘期间切走笔记或关掉这一栏就不再插入——文件已经在附件里，不往别的笔记里插
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
+  const failedRef = useRef<{ blob: Blob; name: string; at?: number } | null>(null);
+  // clipboard = 右键「粘贴」读不到剪贴板（没有读取权限），这时提示直接按 Ctrl+V
+  const [importError, setImportError] = useState<"import" | "clipboard" | null>(null);
+
+  const enqueueImage = useCallback(
+    (blob: Blob, name: string, at?: number) => {
       if (!editor || locked) return;
-      const base64 = await fileToBase64(file);
-      const path = await assetService.saveImage(file.name, base64);
-      editor.chain().focus().setImage({ src: path }).run();
+      queueRef.current = queueRef.current.then(async () => {
+        try {
+          const path = await assetService.importImage(blob, name);
+          if (goneRef.current) return;
+          // 只插图、不抢焦点：用户还在这一栏，光标会跟着落到图后面；已经去别处了，这一栏的选区照样更新
+          insertImage(editor, path, at);
+          setImportError(null);
+        } catch (err) {
+          console.error("图片导入失败", err);
+          failedRef.current = { blob, name, at };
+          setImportError("import");
+        }
+      });
     },
     [editor, locked, assetService]
   );
+  useEffect(() => {
+    importRef.current = enqueueImage;
+  }, [enqueueImage]);
+
+  // 右键菜单的「粘贴」靠 navigator.clipboard 读剪贴板，要过权限这一关；Ctrl+V 走按键，不受影响。
+  // 桌面 WebView2 没放行时，读取不报错也不返回（一直挂着），所以配一个看门狗：到点先提示，读到了再照常贴
+  const pasteFromClipboard = useCallback(async () => {
+    if (!editor) return;
+    let settled = false;
+    const watchdog = window.setTimeout(() => {
+      if (!settled) setImportError("clipboard");
+    }, CLIPBOARD_READ_TIMEOUT);
+    try {
+      let denied = false;
+      let items: ClipboardItems = [];
+      try {
+        items = typeof navigator.clipboard?.read === "function" ? await navigator.clipboard.read() : [];
+      } catch {
+        denied = true; // 明确被拒；有的环境不给 read() 只给 readText()，下面接着试
+      }
+      for (const item of items) {
+        // 先按类型读：剪贴板里是图片位图（截图、复制的图片）时 readText 什么都拿不到
+        const imageType = item.types.find((ty) => ty.startsWith("image/"));
+        if (imageType) {
+          enqueueImage(await item.getType(imageType), "");
+          setImportError(null);
+          return;
+        }
+        if (item.types.includes("text/plain")) {
+          const text = await (await item.getType("text/plain")).text();
+          if (text) {
+            editor.chain().focus().insertContent(text).run();
+            setImportError(null);
+            return;
+          }
+        }
+      }
+      const text = await navigator.clipboard.readText().catch(() => {
+        denied = true;
+        return "";
+      });
+      if (text) {
+        editor.chain().focus().insertContent(text).run();
+        setImportError(null);
+      } else if (denied) {
+        setImportError("clipboard");
+      }
+    } finally {
+      settled = true;
+      window.clearTimeout(watchdog);
+    }
+  }, [editor, enqueueImage]);
 
   if (!editor) return null;
 
@@ -779,14 +921,7 @@ export default function Editor({
               { label: t("copy"), disabled: !selText, onClick: () => void navigator.clipboard.writeText(selText) },
               {
                 label: t("paste"),
-                onClick: async () => {
-                  try {
-                    const text = await navigator.clipboard.readText();
-                    if (text) editor.chain().focus().insertContent(text).run();
-                  } catch {
-                    /* 剪贴板无权限时静默（Ctrl+V 仍可用） */
-                  }
-                },
+                onClick: () => void pasteFromClipboard().catch((err) => console.error("粘贴失败", err)),
               },
               { separator: true },
               { label: t("bold"), checked: editor.isActive("bold"), onClick: () => editor.chain().focus().toggleBold().run() },
@@ -800,16 +935,17 @@ export default function Editor({
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
-            if (locked) return;
             // 注：Workflowy 节点拖入走上方捕获阶段的原生监听（PM 会截停编辑器内的
             // drop，React onDrop 收不到）；这里只处理图片文件
-            for (const f of e.dataTransfer.files) {
-              if (f.type.startsWith("image/")) {
-                // 已被编辑器消费（插图）：阻断冒泡，免得全局拖放再导一份进 vault
-                e.stopPropagation();
-                void insertImageFile(f);
-              }
-            }
+            const files = imageFiles(e.dataTransfer);
+            if (!files.length || locked) return; // 锁定时不消费：照旧冒泡给全局拖放，按文件导入到文件夹
+            // 已被编辑器消费（插图）：阻断冒泡，免得全局拖放再导一份进 vault
+            e.stopPropagation();
+            // 落在正文里就插在落点；后面的几张跟着插在上一张之后（不抢焦点、位置不传）
+            const inDoc = (e.target as HTMLElement).closest?.(".ProseMirror");
+            const at = inDoc ? editor.view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos : undefined;
+            enqueueImage(files[0], files[0].name, at);
+            for (const f of files.slice(1)) enqueueImage(f, f.name);
           }}
         >
           {/* 保存失败悬浮条（无顶栏设计；贴内容顶部居中） */}
@@ -821,6 +957,25 @@ export default function Editor({
                 onClick={() => void saveNow()}
               >
                 {t("retry")}
+              </button>
+            </div>
+          )}
+          {importError && (
+            <div className="sticky top-7 z-20 mx-auto w-fit rounded-b-lg border border-red-300/50 bg-[var(--danger-bg)] px-3 py-1 text-xs text-[var(--danger)]">
+              {importError === "clipboard" ? t("clipboardReadFail", { mod: MOD_KEY }) : t("imageImportFail")}
+              {importError === "import" && (
+                <button
+                  className="ml-2 underline underline-offset-2"
+                  onClick={() => {
+                    const failed = failedRef.current;
+                    if (failed) enqueueImage(failed.blob, failed.name, failed.at);
+                  }}
+                >
+                  {t("retry")}
+                </button>
+              )}
+              <button className="ml-2 underline underline-offset-2" onClick={() => setImportError(null)}>
+                {t("close")}
               </button>
             </div>
           )}
@@ -876,10 +1031,10 @@ export default function Editor({
           ref={fileInputRef}
           type="file"
           accept="image/*"
+          multiple
           className="hidden"
           onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) void insertImageFile(f);
+            for (const f of Array.from(e.target.files ?? [])) enqueueImage(f, f.name);
             e.target.value = "";
           }}
         />
@@ -895,14 +1050,4 @@ export default function Editor({
       )}
     </EditorStateContext.Provider>
   );
-}
-
-// 画板面板按需加载（体积大）
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result).split(",")[1] ?? "");
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(file);
-  });
 }

@@ -6,6 +6,7 @@ import type {
   Backend,
   FrontmatterIndex,
   NoteRaw,
+  RemoteImage,
   SavedScene,
   SearchHit,
   TreeNode,
@@ -48,6 +49,7 @@ export const tauriBackend: Backend = {
     invoke<string>("create_canvas", { folder: folder ?? null, name: name ?? null }),
   saveAsset: (name, base64) => invoke<{ path: string }>("save_asset", { name, base64 }),
   readAssetBase64: (path) => invoke<AssetData>("read_asset", { path }),
+  fetchRemoteImage: (url) => invoke<RemoteImage>("fetch_remote_image", { url }),
   importFile: (folder, name, base64) =>
     invoke<string>("import_file", { folder: folder || null, name, base64 }),
   saveTextFile: async (defaultName, content) => {

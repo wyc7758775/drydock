@@ -46,6 +46,8 @@ src/application/   应用层：note-service / asset-service / folder-service / v
                    / preferences-service / voice-service / property-service
                    property-service = 笔记属性（frontmatter）的唯一读写路径：
                    patch 只改点名的键（无损）、saveBody 只换正文、knownKeys / knownTags 给全库属性索引
+                   asset-service = 图片进仓库的唯一路径：importImage 认格式 / 转 PNG / 落 attachments/，
+                   localizeImage 把外链图拉回本地；两者都发 assetCreated
                    编排 IO（磁盘/Tauri IPC），调领域层改状态、发事件
 src/kernel/        内核：组合根 composition.ts（全应用唯一装配点）
                    + 插件宿主 plugin-host（注册 / 启用停用 / 崩溃隔离 / 逆序释放）
@@ -56,8 +58,12 @@ src/kernel/        内核：组合根 composition.ts（全应用唯一装配点�
                    规则：不 import src/plugins、不 import UI（components / i18n / App）——内核不认识任何插件
 src/plugins/       插件层：只 import 桥接层 api.ts；零 IO，读写一律经 ctx.vault / notes / assets / files
                    插件配置落 preferences.plugins.<id>，不写别人的 key
+                   只放正式插件：开发期样板插件已按本人要求全部删除（2026-12-13），不要再加；
+                   契约验收走 `npm run check:kernel`（脚本里自带假插件，不进界面）
 src/components/ 等 UI 层 = 投影消费方：订阅事件、渲染，不持有事实；
-                   插件入口从注册表渲染，不再加硬编码 if
+                   插件入口从注册表渲染，不再加硬编码 if；
+                   主区视图入口在侧栏顶部那一条带的下方，带图标和名字（提示气泡全局去掉了，只放图标认不出）；
+                   侧栏底栏不给插件放按钮（本人明确不要，尤其不要「0」角标）——契约里的落点还在，用之前先问
 ```
 
 ## 核心规则
@@ -107,6 +113,48 @@ src/components/ 等 UI 层 = 投影消费方：订阅事件、渲染，不持有
 - **属性面板只有两处界面入口**：编辑器「⋯」菜单、文件树右键；插件经 `ctx.ui.openProperties` 开同一个面板。
   Linear 看板不露属性入口（用户定的：看板里不看属性、不开笔记，看板自己的字段在抽屉里改）。
 
+## 图片导入约定（编辑器的图片路径）
+
+- **图片进仓库只走 `asset-service`。** 界面经 `useDomain().assets.importImage(blob, name)`：
+  按文件头认格式，后端白名单存不下的格式（bmp / ico / avif…）先转成 PNG，不是图片就抛错；
+  落 `attachments/`、发 `assetCreated`（文件树刷新是既有链路）。编辑器的粘贴 / 拖放 / 选文件、白板选图都走它。
+  界面不许自己拼 base64 去调 `backend.saveAsset`——那一层不检查内容，白名单外的后缀会被强行改成 `.png`。
+  手里已经是 base64 的（插件经 `ctx.assets.saveImage`）走 `saveImage`，不做格式转换。
+- **「是不是图片」只看文件头**（`lib/imageBlob.ts` 的 `normalizeImage`）。原样保留只认认得出的文件头；
+  文件声明的 MIME 类型不可信——按扩展名选进来的文件都按后缀自称 `image/png`，它最多用来决定「交给解码试试」。
+  文件名同理：只有 `image` / `img` / `download` / 纯数字这类自动起的名字按导入时间重命名，用户自己起的名字原样沿用。
+  回归测试 `npm run test:image-blob`。
+- **外链图落本地走 `assets.localizeImage(url)`，下载在后端**（`backend.fetchRemoteImage`；
+  桌面端 `lib.rs` 的 `fetch_remote_image` 与开发后端 `scripts/remote-image.mjs` 是同一套规则的两份实现，
+  改一边必须改另一边）：只放行公网 http/https，重定向逐跳校验，上限 25 MB / 20 秒 / 5 跳。
+  界面不自己 `fetch` 外站图片，规则只在这两处维护。
+  内网拦截只看主机名字面量，域名解析后才落到内网的拦不住。
+- **「待导入」是图片节点的属性，不是另一份状态。** 粘贴进来的外链图带 `pending` 属性
+  （`components/imagePaste.ts` 的 `PENDING_ATTR`），图片节点视图自己调 `localizeImage`，
+  完成后按 `src` 找到节点把地址换成库内路径（`ExcalidrawBlock.tsx` 的 `settlePending`，不进撤销历史）；
+  失败就清掉 `pending`、地址留原样。在途时存盘，磁盘上是原地址或 `data:`，重载后照常显示，不丢图。
+- **图没到位也要看得见。** 图片节点视图有导入中、加载中、加载失败（带地址）三种占位，不许留一块空白；
+  外链显示一律带 `referrerPolicy="no-referrer"`。
+- **插入图片后光标落在图后面**（`imagePaste.ts` 的 `caretAfterNode`；粘贴路径由 `imagePasteCaret` 插件兜底）。
+  编辑器自带的 `setImage` 会让整张图留在选中状态，接着打字就把图替换掉。
+- **编辑器里的图片不参与原生拖拽**：图片节点视图在捕获阶段取消 `dragstart`，`<img>` 一律 `draggable={false}`。
+  浏览器把被拖的 `<img>` 当成一个文件（`dataTransfer.types` 带 `Files`），全局拖放导入（`DropImport`）
+  会把它误认成外部拖文件进来；而内嵌 WebView 里这种拖拽一起动就被中止、没有 drop。
+  往 `DropImport` 加逻辑时记住：它必须监听 `dragend`，并且有自己的超时复位。
+- **改「什么算图片」改 `components/imagePaste.ts`**（纯函数，不碰 IO）：`imageFiles` 认剪贴板 / 拖拽里的图片文件，
+  `markExternalImages` 改写粘贴进来的 HTML。应用内复制粘贴的内容带 `data-pm-slice`，不算外部内容、不改写。
+
+## 桌面端权限（仅 Windows WebView2）
+
+- **WebView2 对没有设置结果的权限请求不报错也不返回**：页面的 `await` 一直挂着（查权限状态是 `prompt`，
+  但 WebView2 没有询问界面）。所以「被拒绝时兜底」的代码永远执行不到；需要权限的能力必须在
+  `lib.rs` 的 `grant_webview_permissions` 里明确放行，页面上等它返回的地方要配看门狗。
+- 现在放行两类：麦克风（语音块，无条件）；读剪贴板（编辑器右键菜单的「粘贴」，**只给与顶层页面同源的请求方**，
+  `same_origin`）。Ctrl+V 是按键，不经过权限回调。再加权限前先想清楚第三方内容能不能拿到。
+- 桌面端实测不必碰真实配置：`npx tauri dev --config <临时配置>` 把 `identifier` 改掉，配置目录和 WebView2
+  数据目录就跟着分开；调试口用环境变量 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=…`。
+  完整做法记在产品日记 `PRD-图片粘贴导入.md` 第五节「桌面实例」。
+
 ## AI 会话纪律（防止边界被"就这一次"啃掉）
 
 - 想跨层/跨模块直接 import 时（比如 UI 想直接读服务层内部、投影想绕过事件直接拉数据），
@@ -131,7 +179,9 @@ src/components/ 等 UI 层 = 投影消费方：订阅事件、渲染，不持有
 | 界面 → | 不 import `plugins/`；不值导入 `application/`（`voice-service` 是存量例外，见 `eslint.config.js`） |
 
 配套门禁：`npm run check:kernel`（插件宿主生命周期冒烟测试，抓过两个真 bug）、
-`npm run check:i18n`（含各插件词典 `src/plugins/<id>/i18n.ts`）。
+`npm run check:i18n`（含各插件词典 `src/plugins/<id>/i18n.ts`）、
+`npm run test:remote-image` 与 `npm run test:image-blob`（外链图下载的拒绝规则、图片字节识别；
+CI 的 review 作业里跑的是 `node --test` 这两个文件）。
 
 闸门还没覆盖的存量：`App.tsx` 仍在装配应用级服务并直接读 `backend`；`domain/vault.ts` 用了 React 钩子。
 新增闸门时照例做注入测试：塞一行违规代码，lint 必须报错，撤掉必须回到 0 error。
